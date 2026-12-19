@@ -11,7 +11,7 @@ from android_score import ARMS, KEEP
 
 HERE = Path(__file__).resolve().parent
 FILES = dict(holdout='复测324对.csv', development='开发集169对.csv', reverse='反向顺序54对.csv',
-             air='复测外放20次.csv', resources='进程资源24组.csv')
+             resources='进程资源24组.csv')
 
 
 def pairs(table, previous=None):
@@ -42,19 +42,16 @@ def gather(folder):
     tables = {k: read(folder/(k+'.json')) for k in STAGES}
     previous = read(repeat.PREVIOUS)
     main = tables['holdout']
-    current_air = read(folder/'air.json')
     prior_air = read(repeat.PREVIOUS.with_name('air.json'))
-    for air, owner in ((current_air, main), (prior_air, previous)):
-        nearfield.audit(air)
-        check(air['device'] == owner['device'], 'Speaker cohort uses a different phone build')
+    nearfield.audit(prior_air)
+    check(prior_air['device'] == previous['device'], 'Prior speaker cohort uses a different phone build')
     items = {
         'holdout': list(pairs(main, previous)),
         'reverse': list(pairs(tables['reverse'], main)),
         'development': list(pairs(tables['development'])),
-        'air': current_air['rows'],
         'resources': list(resource_rows(tables, read(folder/'resources.json'))),
     }
-    check([len(items[k]) for k in FILES] == [324,169,54,20,24], 'Unexpected number of export rows')
+    check([len(items[k]) for k in FILES] == [324,169,54,24], 'Unexpected number of export rows')
     for r, c in zip(items['holdout'], read(DATA/'holdout.json')['cases'], strict=True):
         check(r['id'] == c['id'], 'Reference sentence order changed')
         r['line'] = c['line']
@@ -81,4 +78,4 @@ if __name__ == '__main__':
     p.add_argument('--folder', type=Path, required=True)
     p.add_argument('--input', default=repeat.OUT, type=Path)
     a = p.parse_args()
-    print('Validated phone repeat, 5 CSV files and', render(a.folder, gather(a.input)))
+    print('Validated phone repeat, 4 CSV files and', render(a.folder, gather(a.input)))

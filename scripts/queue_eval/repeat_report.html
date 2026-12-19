@@ -167,7 +167,7 @@ footer { margin:34px auto; padding:19px 0; border-top:1px solid var(--line) }
 <header>
   <a class="logo" href="#top"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#006b5f"/><path d="M8 18v4m6-10v16m6-21v26m6-20v14m6-10v6" stroke="#c7f5d4" stroke-width="3.3" stroke-linecap="round"/></svg>听界<small>真机复测</small></a>
   <nav aria-label="报告章节">
-    <a href="#cases">查样本</a><a href="#slices">分组</a><a href="#air">真实收音</a>
+    <a href="#cases">查样本</a><a href="#slices">分组</a><a href="#air">上轮外放</a>
     <a href="#method">复验</a><a href="#download">下载表格</a>
   </nav>
 </header>
@@ -177,7 +177,7 @@ footer { margin:34px auto; padding:19px 0; border-top:1px solid var(--line) }
       <span class="over">01　/　同一部手机 · 324 对输入</span>
       <h1>叫到我的号码时，<br><span>手机会提醒吗？</span></h1>
       <p id="intro"></p>
-      <div class="flex"><a class="cta" href="#cases">核对逐条结果 ↓</a><a class="cta alt" href="#air">看扬声器实测</a></div>
+      <div class="flex"><a class="cta" href="#cases">核对逐条结果 ↓</a><a class="cta alt" href="#air">上轮外放记录</a></div>
     </div>
     <div class="chart">
       <div id="chart"></div>
@@ -246,22 +246,17 @@ footer { margin:34px auto; padding:19px 0; border-top:1px solid var(--line) }
     </div>
   </section>
   <section id="air">
-    <span class="over">04　/　电脑外放 → 手机麦克风</span>
-    <div class="label">
-      <h2>真实收音能否识别 A38？</h2>
-      <div class="flex" role="group" aria-label="切换外放批次">
-        <button id="newAir" aria-pressed="true">本轮 20 次</button>
-        <button id="oldAir" aria-pressed="false">上轮 20 次</button>
-      </div>
-    </div>
+    <span class="over">04　/　仅供对照 · 上轮实验版 9d5f64d</span>
+    <h2>上轮 A38 外放的 20 次真实收音</h2>
     <div class="box">
-      <div class="air-grid">
+      <p class="warning"><strong>本轮未进行外放。</strong>手机麦克风权限保持关闭。以下数据全部来自上轮，不能代表本轮版本的实际收音表现。</p>
+      <div class="air-grid top">
         <div><div id="airMap"></div>
           <p class="note">列按实际的关、开、开、关四组排列。后两组按相反顺序播放。绿色为有目标时给出提示或干扰时保持安静。橙色为漏号或误提示。</p>
         </div>
         <div class="air-side" aria-live="polite" id="airStats"></div>
       </div>
-      <p class="warning top">5 段合成音各播 4 次，每次收音 7 秒。播放位置和周围声音可能变化。两轮分开汇报，也不与内置文件合并。没有保存现场录音或转写。</p>
+      <p class="note top">上轮使用 5 段合成音，各播 4 次，每次收音 7 秒。播放位置和周围声音可能变化。与内置文件分开统计。没有保存现场录音或转写。</p>
       <details><summary>查实际播放顺序、收音电平和复核耗时</summary><div id="airTable"></div></details>
     </div>
   </section>
@@ -496,10 +491,8 @@ $('sensitivity').innerHTML=table(['指标','开启减关闭（百分点）','重
     const m=sens[k];
     return [name,signed(m.deltaPp),bounds(m.resampledPpP025P975),bounds(m.leaveOneOutPpMinMax)];
   }));
-function showAir(recent) {
-  const trial=recent?rows.air:data.oldAir;
-  $('newAir').setAttribute('aria-pressed',String(recent));
-  $('oldAir').setAttribute('aria-pressed',String(!recent));
+function showPreviousAir() {
+  const trial=data.oldAir;
   const marks=trial.map(r=>{
     const ok=(r.decision!=='MISS')===r.positive;
     const label=r.decision==='MISS'?(r.positive?'漏号':'安静'):decisions[r.decision];
@@ -513,7 +506,7 @@ function showAir(recent) {
   const low=trial.filter(x=>x.max_dbfs < -55 || x.max_dbfs-x.floor_dbfs<6).length;
   const clipped=trial.reduce((n,r)=>n+r.clipped,0);
   const late=trial.filter(r=>r.path==='timeout').length;
-  $('airStats').innerHTML='<h3>'+(recent?'本轮':'上轮')+' · 实验版 '+esc(recent?s.revision:s.previousRevision)+'</h3>'+
+  $('airStats').innerHTML='<h3>上轮 · 实验版 '+esc(s.previousRevision)+'</h3>'+
     table(['计入提示的次数','关 → 开'],[
       ['真叫号合计',both(x=>x.positive,4)],['其中清晰 A38',both(x=>x.clip==='control_a38',2)],
       ['其中带噪 A38',both(x=>x.clip==='a38_noisy',2)],['干扰误提示',both(x=>!x.positive,6)]])+
@@ -523,9 +516,7 @@ function showAir(recent) {
       r.max_dbfs.toFixed(1),r.floor_dbfs.toFixed(1),r.capture_ms,r.review_ms,r.total_ms]))+
     '<p class="note">峰值低于 −55 dBFS，或峰值比前半秒高出不足 6 dB 时标记。显示值四舍五入到 1 位。</p>';
 }
-$('newAir').onclick=()=>showAir(true);
-$('oldAir').onclick=()=>showAir(false);
-showAir(true);
+showPreviousAir();
 $('versions').innerHTML=summarize([['上轮',s.previous],['本轮',s.primary]]);
 $('changeNote').textContent='同一设置下，关时有 '+dOff.verdict+' 条最终判定改变、'+dOff.path+
   ' 条仅复核路径改变。开时分别为 '+dOn.verdict+' 条和 '+dOn.path+' 条。两次运行时间和设备状态不同，差异不能全部归因于代码。';
