@@ -1,4 +1,4 @@
-"""Build an offline, inspectable smartphone report and two UTF-8 CSV files from reviewed evidence."""
+"""Build both offline phone reports and six UTF-8 CSV files from reviewed evidence."""
 import argparse
 import json
 from pathlib import Path
@@ -8,6 +8,7 @@ import nearfield
 import platforms
 import emulator
 import paired_robustness
+import repeat_report
 
 HERE = Path(__file__).resolve().parent
 BASE = DATA.parent
@@ -81,6 +82,7 @@ def main():
     root=a.folder
     root.mkdir(parents=True,exist_ok=True)
     info=gather()
+    repeat_report.render(root, repeat_report.gather(BASE/'android-repeat'))
     dump_csv(root/'真机324对.csv',info['pairs'])
     dump_csv(root/'外放20次.csv',info['air'])
     if a.distribution and a.check_files:
