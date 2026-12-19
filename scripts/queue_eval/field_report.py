@@ -1,9 +1,8 @@
 """Build an offline, inspectable smartphone report and two UTF-8 CSV files from reviewed evidence."""
 import argparse
-import csv
 import json
 from pathlib import Path
-from report import DATA, read, check, indexed
+from report import DATA, read, check, indexed, dump_csv
 import android_score
 import nearfield
 import platforms
@@ -32,16 +31,6 @@ MATERIALS = {
     '提交与复现指南.md': ('提交与复现指南','哪些材料要分开，怎样本地检查'),
 }
 BUNDLE = [*MATERIALS, *['参赛文档/'+d+'.docx' for d in DOCS]]
-
-
-def dump_csv(dest,rows):
-    with dest.open('w',encoding='utf-8-sig',newline='') as stream:
-        out=csv.DictWriter(stream,fieldnames=list(rows[0]))
-        out.writeheader()
-        for row in rows:
-            check(all(not isinstance(v,str) or not v.startswith(('=','+','-','@','\t','\r','\n'))
-                      for v in row.values()), 'Invalid CSV cell')
-            out.writerow(row)
 
 
 def gather():
