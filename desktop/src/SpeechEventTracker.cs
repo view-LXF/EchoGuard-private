@@ -229,6 +229,13 @@ namespace EchoGuardDesktop
                 return true;
             }
         }
-        public void Reset() { lock (this) { _pending.Clear(); _previous.Clear(); _active.Clear(); _competingIds.Clear(); _lastVoice = 0; _utteranceStart = -1; _utteranceNotifiedTasks.Clear(); } }
+        internal void ResetUtterance()
+        {
+            lock (this) {
+                _pending.Clear(); _active.Clear(); _competingIds.Clear();
+                _lastVoice = 0; _utteranceStart = -1; _utteranceNotifiedTasks.Clear();
+            }
+        }
+        public void Reset() { lock (this) { _previous.Clear(); ResetUtterance(); } }
     }
 }

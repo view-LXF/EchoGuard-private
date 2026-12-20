@@ -28,11 +28,11 @@ namespace EchoGuardDesktop
                     case "toggle_mini_capsule": ToggleMini(); break;
                     case "add_task": AddTask(Value(data,"keyword"),Value(data,"category"),data.ContainsKey("ttl")?Convert.ToInt32(data["ttl"]):60,Value(data,"id")); break;
                     case "toggle_task":
-                        lock(_tasks){var task=_tasks.Find(x=>x.Id==Value(data,"id")); if(task!=null)task.IsActive=!task.IsActive;}
+                        ChangeTasks(delegate { var task=_tasks.Find(x=>x.Id==Value(data,"id")); if(task!=null)task.IsActive=!task.IsActive; });
                         SaveSettings(); PushFullState(false); break;
-                    case "remove_task": lock(_tasks)_tasks.RemoveAll(x=>x.Id==Value(data,"id")); SaveSettings(); PushFullState(false); break;
+                    case "remove_task": ChangeTasks(delegate { _tasks.RemoveAll(x=>x.Id==Value(data,"id")); }); SaveSettings(); PushFullState(false); break;
                     case "reset_task_review":
-                        lock(_tasks){var task=_tasks.Find(x=>x.Id==Value(data,"id"));if(task!=null){task.ManualReviewOnly=false;task.HighThreshold=.9f;}}
+                        ChangeTasks(delegate { var task=_tasks.Find(x=>x.Id==Value(data,"id"));if(task!=null){task.ManualReviewOnly=false;task.HighThreshold=.9f;} });
                         SaveSettings();PushFullState(false);break;
                     case "confirm_cand": AddTask(Value(data,"kw"),Value(data,"cat"),data.ContainsKey("ttl")?Convert.ToInt32(data["ttl"]):60,""); _ocrCandidates.RemoveAll(x=>x.Keyword==Value(data,"kw")); PushFullState(false); break;
                     case "clear_ocr": ReplaceTicketText(""); break;

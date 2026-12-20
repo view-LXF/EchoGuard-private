@@ -92,6 +92,67 @@ namespace EchoGuardDesktop
                     DesktopTasks.Save(tasks,"",code,TaskCategory.QUEUE_NUMBER,5,1000);
                 Check(tasks.Count == 4,"task count " + tasks.Count);
             });
+            Test("an edit fences the first frame, pre-roll and queued recognition while preserving manual history", delegate {
+                var audio = new CircularAudioBuffer();
+                var tasks = new List<WatchTask>{Target};
+                var old = new SpeechWindow(tasks, 0, 0);
+                audio.Write(new short[]{11,12,13}, 3);
+                DesktopTasks.Save(tasks, Target.Id, "A38", TaskCategory.QUEUE_NUMBER, 5, 10);
+                Check(old == old.AfterEdit(tasks, 10, audio.SamplePosition), "renewal lost pending speech");
+                DesktopTasks.Save(tasks, Target.Id, "B24", TaskCategory.QUEUE_NUMBER, 5, 20);
+                var next = old.AfterEdit(tasks, 20, audio.SamplePosition);
+                Check(next != old, "old frame accepted under new target");
+                audio.Write(new short[]{21,22}, 2);
+                foreach (int from in new[]{-4800,0,1}) {
+                    var current = next.Read(audio, from, audio.SamplePosition);
+                    Check(current.Length == 2 && current[0] == 21 && current[1] == 22, "pre-edit audio leaked");
+                }
+                Check(next.Read(audio, 0, 3).Length == 0, "old capture survived edit");
+                Check(audio.ReadLastMillis(5000).Length == 5, "manual history erased by edit");
+                tasks[0].IsActive = false;
+                var paused = next.AfterEdit(tasks, 30, audio.SamplePosition);
+                tasks[0].IsActive = true;
+                var resumed = paused.AfterEdit(tasks, 40, audio.SamplePosition);
+                Check(paused != next && resumed != next && resumed != paused, "restoring same ID accepted old audio");
+                Check(resumed.Read(audio, 0, audio.SamplePosition).Length == 0, "resume exposed paused audio");
+                tasks[0].ManualReviewOnly = true;
+                Check(resumed.AfterEdit(tasks, 50, 5) != resumed, "pending automatic match survived feedback");
+            });
+            Test("a delayed review cannot consume cooldown after a pause or a new competitor", delegate {
+                foreach (string change in new[]{"pause", "competitor", "expiry", "remove", "none"}) {
+                    var tasks = new List<WatchTask>{new WatchTask{Id="b", Keyword="B205", IsActive=true,
+                        Category=TaskCategory.QUEUE_NUMBER, ExpiresAtMs=500}};
+                    var snapshot = SpeechWindow.Snapshot(tasks, 0)[0];
+                    var captured = new SpeechWindow(tasks, 0, 0);
+                    var current = captured;
+                    if (change == "pause") {
+                        tasks[0].IsActive = false;
+                        current = current.AfterEdit(tasks, 10, 800);
+                        tasks[0].IsActive = true;
+                    }
+                    if (change == "competitor") DesktopTasks.Save(tasks, "", "B200", TaskCategory.QUEUE_NUMBER, 1, 20);
+                    if (change == "remove") tasks.Clear();
+                    current = current.AfterEdit(tasks, 30, 1600);
+                    var tracker = new SpeechEventTracker(strictQueue:true);
+                    long now = change == "expiry" ? 500 : 30;
+                    Check(current.ClaimReview(captured,tasks,snapshot,now,tracker,16000) == (change == "none"), change);
+                    Check(tracker.ClaimSupplementary("b",16800) == (change != "none"), "cooldown " + change);
+                    tracker.ResetUtterance();
+                    Check(!tracker.ClaimSupplementary("b",17600), "gap lost a real cooldown");
+                    tracker.Reset();
+                    Check(tracker.ClaimSupplementary("b",17600), "new capture inherited old cooldown");
+                }
+            });
+            Test("a wrapped speech range must include its requested start", delegate {
+                var audio = new CircularAudioBuffer();
+                var targets = new SpeechWindow(new List<WatchTask>(), 0, 0);
+                audio.Write(new short[CircularAudioBuffer.CapacitySamples], CircularAudioBuffer.CapacitySamples);
+                Check(targets.Read(audio, -4800, 800).Length == 800, "startup");
+                audio.Write(new short[800], 800);
+                Check(targets.Read(audio, 0, 120000).Length == 0, "missing head passed as a complete review");
+                Check(targets.Read(audio, 800, 120800).Length == 120000, "exact oldest sample");
+                Check(targets.Read(audio, audio.SamplePosition-4800, audio.SamplePosition).Length == 4800, "wrapped pre-roll");
+            });
             Test("snapshot lifetime and task revocation use independent clocks", delegate {
                 var tasks = new List<WatchTask> { new WatchTask { Id="one", Keyword="A38",
                     Category=TaskCategory.QUEUE_NUMBER, IsActive=true } };

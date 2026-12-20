@@ -14,6 +14,7 @@ namespace EchoGuardDesktop
             public string Primary;
             public List<WatchTask> Tasks;
             public HashSet<string> NotifiedTaskIds;
+            public SpeechWindow Window;
             public long Session, EndSample, Generation, QueuedAt;
             public bool UseDialect, UseNoise;
         }
@@ -28,23 +29,12 @@ namespace EchoGuardDesktop
 
         List<WatchTask> SnapshotActiveTasks()
         {
-            var result = new List<WatchTask>(); long now = NowMs();
-            lock (_tasks) foreach (var task in _tasks)
-            {
-                if (!task.IsActive || task.IsExpired(now)) continue;
-                result.Add(new WatchTask
-                {
-                    Id = task.Id, Keyword = task.Keyword, Category = task.Category, IsActive = true,
-                    CreatedAtMs = task.CreatedAtMs, ExpiresAtMs = task.ExpiresAtMs, HighThreshold = task.HighThreshold,
-                    FuzzyThreshold = task.FuzzyThreshold, ManualReviewOnly = task.ManualReviewOnly
-                });
-            }
-            return result;
+            lock (_tasks) return SpeechWindow.Snapshot(_tasks, NowMs());
         }
 
         void ScheduleSupplementaryReview(CaptureFrame frame, long start, string primary, IList<WatchTask> tasks, HashSet<string> notifiedTaskIds)
         {
-            if (!_isMonitoring || frame.Session != Interlocked.Read(ref _session)) return;
+            if (!Current(frame) || frame.ReviewGeneration != Interlocked.Read(ref _noiseReviewGeneration)) return;
             var currentTasks = new List<WatchTask>(tasks);
             var numeric = new List<WatchTask>();
             bool hasUnnotifiedNumeric = false;
@@ -61,7 +51,7 @@ namespace EchoGuardDesktop
             bool doNoise = _noiseReviewEnabled && hasUnnotifiedNumeric && (now - Interlocked.Read(ref _lastNoiseReviewMs) >= 8000);
             if (!doDialect && !doNoise) return;
 
-            var raw = _audioBuffer.ReadRange(Math.Max(start, frame.End - 120000), frame.End);
+            var raw = frame.Window.Read(_audioBuffer, Math.Max(start, frame.End - 120000), frame.End);
             if (raw.Length < 8000) { Array.Clear(raw, 0, raw.Length); return; }
 
             var request = new SupplementaryRequest
@@ -72,12 +62,17 @@ namespace EchoGuardDesktop
                 NotifiedTaskIds = notifiedTaskIds != null ? new HashSet<string>(notifiedTaskIds, StringComparer.Ordinal) : new HashSet<string>(StringComparer.Ordinal),
                 Session = frame.Session,
                 EndSample = frame.End,
-                Generation = Interlocked.Read(ref _noiseReviewGeneration),
+                Generation = frame.ReviewGeneration,
+                Window = frame.Window,
                 QueuedAt = now,
                 UseDialect = doDialect,
                 UseNoise = doNoise
             };
-            var worker = _reviewQueue.Offer(request);
+            BoundedReviewQueue<SupplementaryRequest>.StartToken worker;
+            lock (_tasks) {
+                if (!IsReviewStillRelevant(request)) { Array.Clear(raw, 0, raw.Length); return; }
+                worker = _reviewQueue.Offer(request);
+            }
             if (worker == null) return;
 
             ThreadPool.QueueUserWorkItem(delegate
@@ -91,7 +86,7 @@ namespace EchoGuardDesktop
                         try { RunSupplementaryReview(current); }
                         catch (Exception error)
                         {
-                            if (current.Session == Interlocked.Read(ref _session) && !_closing)
+                            if (IsReviewStillRelevant(current))
                                 ShowError("辅助识别暂不可用，实时监听继续：" + error.Message);
                         }
                         finally
@@ -111,10 +106,20 @@ namespace EchoGuardDesktop
 
         bool IsReviewStillRelevant(SupplementaryRequest req)
         {
-            return !_closing && _isMonitoring &&
+            return !_closing && _isMonitoring && req.Window == _speechWindow &&
                 req.Session == Interlocked.Read(ref _session) &&
                 req.Generation == Interlocked.Read(ref _noiseReviewGeneration) &&
                 MonotonicMs() - req.QueuedAt <= 12000;
+        }
+
+        // Task commands and these callbacks run on the UI thread. Validate
+        // the live task and the original capture before reserving its cooldown.
+        bool ClaimCurrentReview(SupplementaryRequest req, WatchTask task)
+        {
+            lock (_tasks) {
+                return IsReviewStillRelevant(req) &&
+                    _speechWindow.ClaimReview(req.Window, _tasks, task, NowMs(), _tracker, req.EndSample);
+            }
         }
 
         void RunSupplementaryReview(SupplementaryRequest req)
@@ -151,7 +156,7 @@ namespace EchoGuardDesktop
                         var clip = (short[])req.Raw.Clone();
                         Ui(delegate
                         {
-                            if (IsReviewStillRelevant(req) && _dialectReviewEnabled && _tracker.ClaimSupplementary(match.Task.Id, req.EndSample))
+                            if (_dialectReviewEnabled && ClaimCurrentReview(req, match.Task))
                             {
                                 DispatchAlert(match, clip, LiveSource, "方言辅助识别，仅供核对");
                                 Interlocked.Increment(ref _dialectMatches);
@@ -194,7 +199,7 @@ namespace EchoGuardDesktop
                             var clip = (short[])req.Raw.Clone();
                             Ui(delegate
                             {
-                                if (IsReviewStillRelevant(req) && _noiseReviewEnabled && _tracker.ClaimSupplementary(match.Task.Id, req.EndSample))
+                                if (_noiseReviewEnabled && ClaimCurrentReview(req, match.Task))
                                 {
                                     DispatchAlert(match, clip, LiveSource, review.Path == "consensus" ? "候选结果复核，仅供核对" : "降噪复核，仅供核对");
                                     Interlocked.Increment(ref _noiseReviewMatches);
