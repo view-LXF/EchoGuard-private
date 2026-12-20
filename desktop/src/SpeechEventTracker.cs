@@ -25,6 +25,43 @@ namespace EchoGuardDesktop
         readonly Dictionary<string,Pending> _pending = new Dictionary<string,Pending>();
         readonly Dictionary<string,Previous> _previous = new Dictionary<string,Previous>();
         readonly HashSet<string> _utteranceNotifiedTasks = new HashSet<string>(StringComparer.Ordinal);
+        readonly HashSet<string> _competingIds = new HashSet<string>(StringComparer.Ordinal);
+        readonly List<WatchTask> _active = new List<WatchTask>();
+        static bool SameTarget(WatchTask a, WatchTask b)
+        {
+            return a.Id == b.Id && a.Category == b.Category &&
+                String.Equals(a.Keyword, b.Keyword, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // The audio loop takes a fresh snapshot on every frame. Compare the
+        // identifiers, not the snapshot object references, before rebuilding.
+        internal void ReconcileTasks(IList<WatchTask> active)
+        {
+            lock (this)
+            {
+                if (_active.Count == active.Count) {
+                    int i = 0;
+                    while (i < active.Count && SameTarget(active[i], _active[i])) ++i;
+                    if (i == active.Count) return;
+                }
+                _active.Clear();
+                _active.AddRange(active);
+                foreach (var item in new List<KeyValuePair<string,Pending>>(_pending))
+                    if (!_active.Exists(t => SameTarget(t, item.Value.Match.Task))) _pending.Remove(item.Key);
+                _competingIds.Clear();
+                if (!_strictQueue || active.Count < 2) return;
+                var first = new Dictionary<string,string>(StringComparer.Ordinal);
+                foreach (var task in active) {
+                    string digits = QueueNumberMatcher.StrictQueueDigits(task);
+                    if (digits == null) continue;
+                    string id;
+                    if (first.TryGetValue(digits, out id)) {
+                        _competingIds.Add(id);
+                        _competingIds.Add(task.Id);
+                    } else first.Add(digits, task.Id);
+                }
+            }
+        }
         long _lastVoice;
         long _utteranceStart = -1;
         static int Rank(MatchLevel level) { return level == MatchLevel.HIGH_CONFIDENCE ? 2 : 1; }
@@ -108,7 +145,8 @@ namespace EchoGuardDesktop
         }
         bool IsRightBoundaryLocked(PinyinFuzzyMatcher.MatchResult match)
         {
-            return QueueNumberMatcher.HasClosedTargetBoundary(match.MatchedSnippet ?? "", match.Task, _strictQueue);
+            return !_competingIds.Contains(match.Task.Id) &&
+                QueueNumberMatcher.HasClosedTargetBoundary(match.MatchedSnippet ?? "", match.Task, _strictQueue);
         }
         public List<Completed> Advance(long end, bool energetic, bool final)
         {
@@ -179,6 +217,6 @@ namespace EchoGuardDesktop
                 return true;
             }
         }
-        public void Reset() { lock (this) { _pending.Clear(); _previous.Clear(); _lastVoice = 0; _utteranceStart = -1; _utteranceNotifiedTasks.Clear(); } }
+        public void Reset() { lock (this) { _pending.Clear(); _previous.Clear(); _active.Clear(); _competingIds.Clear(); _lastVoice = 0; _utteranceStart = -1; _utteranceNotifiedTasks.Clear(); } }
     }
 }

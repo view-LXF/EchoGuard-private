@@ -33,7 +33,8 @@ internal object QueueDelivery {
         val bare = protectBare && code.first().isDigit()
         val found = mentions(match.matchedSnippet, match.task)
         val calls = found.filterNot {
-            it.hasPlaceSuffix || it.repeatedPlaceMarker || it.isContextualNonIdentifier(match.task) ||
+            (protectBare && it.withdrawn) || it.hasPlaceSuffix || it.repeatedPlaceMarker ||
+                it.isContextualNonIdentifier(match.task) ||
                 (bare && it.numericLead != QueueNumberMatcher.NumericLead.DIRECT &&
                     it.numericLead != QueueNumberMatcher.NumericLead.ORDINAL)
         }
@@ -48,13 +49,38 @@ internal object QueueDelivery {
         return match.copy(confidence = score, level = MatchLevel.FUZZY_SUSPECT)
     }
 
+    // A decoder can omit 号 entirely. Only explicit customer labels count here.
+    // Keep letter and leading zeros intact and never use folding as positive evidence.
+    private val customerCode = Regex("""(?<![A-Za-z0-9])([A-Za-z][0-9]{2,5})号?(?:顾客|旅客|乘客|患者|客人|先生|女士)""")
+
+    private fun contradictsCustomer(text: String, task: WatchTask, code: String): Boolean {
+        if (text.isBlank()) return false
+        if ('为' in text) {
+            val found = mentions(text, task)
+            if (found.any { it.withdrawn } && found.none {
+                    !it.withdrawn && !it.hasPlaceSuffix && !it.isContextualNonIdentifier(task) &&
+                        it.isRightBoundaryClosed && (it.prefix.isNotEmpty() ||
+                            it.numericLead == QueueNumberMatcher.NumericLead.DIRECT)
+                }) return true
+        }
+        if (text.none { it in 'A'..'Z' || it in 'a'..'z' || it in 'Ａ'..'Ｚ' || it in 'ａ'..'ｚ' }) return false
+        val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).replace(spacedLetter, "")
+        val labels = customerCode.findAll(normalized).map { it.groupValues[1].uppercase() }
+        if (labels.none { it != code }) return false
+        return mentions(text, task).none { !it.withdrawn && !it.hasPlaceSuffix && !it.isContextualNonIdentifier(task) &&
+            it.isRightBoundaryClosed && (it.prefix.isNotEmpty() ||
+                it.numericLead == QueueNumberMatcher.NumericLead.DIRECT || it.numericLead == QueueNumberMatcher.NumericLead.ORDINAL) }
+    }
+
     /** An explicit letter for the same suffix cannot be removed by a second decoder.
      * A separate, complete call for the numeric ticket in the same text still counts. */
     fun blocksBareReview(task: WatchTask, reviewed: String, vararg prior: String,
         fixedPair: Boolean = false): Boolean {
-        val code = QueueGuard.key(task)?.takeIf { it.first().isDigit() } ?: return false
+        val code = QueueGuard.key(task) ?: return false
+        if (contradictsCustomer(reviewed, task, code) || prior.any { contradictsCustomer(it, task, code) }) return true
+        if (code.first().isLetter()) return false
         fun calls(text: String) = QueueNumberMatcher.extract(text).filter {
-            it.digits == code && !it.hasPlaceSuffix && !it.repeatedPlaceMarker && !it.isContextualNonIdentifier(task)
+            it.digits == code && !it.withdrawn && !it.hasPlaceSuffix && !it.repeatedPlaceMarker && !it.isContextualNonIdentifier(task)
         }
         fun supported(n: QueueNumberMatcher.SpokenNumber) =
             n.prefix.isEmpty() && n.suffix.isEmpty() && n.isRightBoundaryClosed &&

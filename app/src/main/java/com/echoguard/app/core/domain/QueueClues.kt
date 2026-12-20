@@ -91,7 +91,8 @@ data class QueueClues internal constructor(
             nextCall.splitToSequence(text)
                 .flatMap { QueueNumberMatcher.extract(it) }
                 .filter { it.digits.length in 2..5 && it.suffix.isEmpty() && it.prefix.length <= 1 &&
-                    it.isRightBoundaryClosed && it.hasCallEvidence && !it.isDestinationContext &&
+                    !it.withdrawn && !it.hasSeparatedLetter && it.isRightBoundaryClosed &&
+                    it.hasCallEvidence && !it.isDestinationContext &&
                     !it.hasPlaceSuffix && !it.repeatedPlaceMarker && !it.isCasualContext }
                 .map { (if (it.ambiguousCall) "" else it.prefix) + it.digits }
                 .distinct().take(3).toList()

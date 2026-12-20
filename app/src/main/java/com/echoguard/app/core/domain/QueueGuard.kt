@@ -55,7 +55,7 @@ object QueueGuard {
     fun canWakeEarly(match: MatchEvaluation): Boolean {
         val code = key(match.task) ?: return true
         return QueueNumberMatcher.extract(match.matchedSnippet).any {
-            it.prefix + it.digits + it.suffix == code && it.hasCallAction &&
+            !it.withdrawn && it.prefix + it.digits + it.suffix == code && it.hasCallAction &&
                 (code.first().isLetter() || it.numericLead == QueueNumberMatcher.NumericLead.DIRECT) &&
                 !it.hasPlaceSuffix && !it.isContextualNonIdentifier(match.task)
         }

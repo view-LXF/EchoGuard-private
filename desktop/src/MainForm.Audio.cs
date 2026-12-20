@@ -53,6 +53,7 @@ namespace EchoGuardDesktop
                     bool spike; bool wake=_vadGate.Evaluate(samples,samples.Length,frame.End*1000/16000,out spike);
                     bool final=false;
                     var tasks=SnapshotActiveTasks();
+                    _tracker.ReconcileTasks(tasks);
                     _tracker.NoteVoiceActivity(frame.End, _vadGate.IsEnergetic);
                     if(wake) {
                         if(!awake){utteranceStart=Math.Max(0,frame.End-4800);primary="";utteranceHasVoice=false;}

@@ -33,9 +33,32 @@ class SpeechEventTracker(
     private val utteranceNotifiedTasks = LinkedHashMap<String, WatchTask>()
     private val cleanRegex = Regex("[^\\u4e00-\\u9fa5\\u3007A-Za-z0-9]")
 
+    // The same digits can be revised from 38 to A38 (or B38) even after
+    // a plausible customer suffix. Leave unrelated tasks on the fast path.
+    private val competingIds = HashSet<String>()
+    private var lastActive = emptyList<WatchTask>()
+
+    private fun updateCompetitors(active: List<WatchTask>) {
+        if (lastActive.size == active.size && active.indices.all { active[it] === lastActive[it] }) return
+        lastActive = active.toList()
+        competingIds.clear()
+        if (active.size < 2) return
+        val first = HashMap<String, WatchTask>()
+        for (task in active) {
+            val digits = QueueGuard.key(task)?.dropWhile(Char::isLetter) ?: continue
+            val prior = first.put(digits, task) ?: continue
+            competingIds.add(prior.id)
+            competingIds.add(task.id)
+        }
+    }
+
+    private fun canFinishEarly(match: PinyinFuzzyMatcher.MatchEvaluation) =
+        !strictQueue() || (match.task.id !in competingIds && QueueGuard.canWakeEarly(match))
+
     /** An edited, paused or removed task can disappear without another match arriving. */
     @Synchronized
     fun reconcileTasks(active: List<WatchTask>) {
+        updateCompetitors(active)
         if (pending.isNotEmpty()) pending.values.removeAll { item -> active.none { it === item.match.task } }
         if (utteranceNotifiedTasks.isNotEmpty()) {
             utteranceNotifiedTasks.values.removeAll { task -> active.none { it === task } }
@@ -142,7 +165,7 @@ class SpeechEventTracker(
 
     private fun isRightBoundaryLocked(match: PinyinFuzzyMatcher.MatchEvaluation): Boolean {
         return QueueNumberMatcher.hasClosedTargetBoundary(match.matchedSnippet, match.task) &&
-            (!strictQueue() || QueueGuard.canWakeEarly(match))
+            canFinishEarly(match)
     }
 
     @Synchronized
@@ -156,7 +179,7 @@ class SpeechEventTracker(
             val timedOut = endSample - item.triggerSample >= samples(maxWaitMs)
             val quietTail = endSample - lastVoiceEnd >= samples(tailSilenceMs)
             // A tentative review can still become a window label or a longer number.
-            if (!isFinal && strictQueue() && !QueueGuard.canWakeEarly(item.match)) continue
+            if (!isFinal && !canFinishEarly(item.match)) continue
             if (isFinal || quietTail || timedOut) {
                 val clipEnd = minOf(endSample, lastVoiceEnd + samples(250))
                     .coerceAtLeast(item.triggerSample)
@@ -208,7 +231,15 @@ class SpeechEventTracker(
     }
 
     @Synchronized
-    fun reset() { pending.clear(); completed.clear(); lastVoiceEnd = 0; utteranceStartSample = -1L; utteranceNotifiedTasks.clear() }
+    fun reset() {
+        pending.clear()
+        completed.clear()
+        lastVoiceEnd = 0
+        utteranceStartSample = -1L
+        utteranceNotifiedTasks.clear()
+        competingIds.clear()
+        lastActive = emptyList()
+    }
 
     private fun samples(ms: Long) = sampleRate * ms / 1000
     private fun rank(level: MatchLevel) = if (level == MatchLevel.HIGH_CONFIDENCE) 2 else 1

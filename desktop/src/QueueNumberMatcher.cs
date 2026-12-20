@@ -39,6 +39,15 @@ namespace EchoGuardDesktop
         const string ServiceAction = @"(?:取餐|拿餐|领餐|拎餐|攞餐|取茶|取饮|取药|领药|抓药|抽血|缴费|取件|拿件|取号|就诊|候诊|进诊|办理)";
         static readonly Regex QueueMarker = new Regex(@"^(?:[号好][\s，,、：:]*)+");
         static readonly Regex BareQueueLead = new Regex(@"(?:^|请|第|轮到|叫号|排号|取餐号|下一位|下一个|现在)[\s，,：:]*(?:[是为][\s，,：:]*)?$");
+        static readonly Regex DirectNumericLead = new Regex(
+            @"(?:^|请|轮到|叫到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|排队号码|取餐号码)(?:是|为)?)[，,、：:]*$");
+        const string Customer = @"(?:顾客|旅客|乘客|患者|客人|先生|女士)";
+        const string PreviousCustomer = @"号" + Customer + @"?[，,。；;、]*(?:更正为|改为|应为)[，,、：:]*请?";
+        static readonly Regex CorrectedLead = new Regex(@"[0-9零〇幺一二两三四五六七八九十百千万]" + PreviousCustomer + "$");
+        static readonly Regex CorrectedTail = new Regex("^" + PreviousCustomer +
+            @"[A-Za-zＡ-Ｚａ-ｚ]?[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}号(?:" + Customer + @"|[，,。！？!?]*$)");
+        static readonly Regex SpacedLetter = new Regex(@"(?<=[A-Za-z])[\s·•・.‐–—-]+(?=[0-9零〇幺一二两三四五六七八九十百千万])");
+        static readonly Regex Spaces = new Regex(@"\s+");
         static readonly Regex Direction = new Regex(@"(?:(?<!轮)到|去|至|前往)$");
         static readonly Regex CounterAction = new Regex(@"^号?(?:" + ServiceAction + @"|领取|挂号)\s*");
         static readonly Regex CounterTail = new Regex(@"^(?:窗口|窗$|柜|口)");
@@ -75,6 +84,7 @@ namespace EchoGuardDesktop
             public string Prefix, Digits, Suffix;
             public bool IsDestinationContext, IsCasualContext;
             public bool IsRightBoundaryClosed;
+            internal bool DirectLead, OrdinalLead, Withdrawn;
             internal bool IsQueuePlace, IsDirectedFragment, HasCallAction, HasCallEvidence, IsBareCall, HasUnparsedEnding;
             public bool IsContextualNonIdentifier(WatchTask task)
             {
@@ -192,7 +202,13 @@ namespace EchoGuardDesktop
                     (counter.Success && (directed || CounterTail.IsMatch(queueTail.Substring(counter.Length))));
                 bool action = ClosedBareNumberTail.IsMatch(queueTail);
                 bool inferredD = prefix == "D" && (before.EndsWith("的",StringComparison.Ordinal) || before.EndsWith("地",StringComparison.Ordinal));
-                result.Add(new Number { Prefix = prefix, Digits = digits, Suffix = suffix, IsDestinationContext = isDestination, IsCasualContext = isCasual,
+                string lead = prefix.Length == 0 ? Spaces.Replace(before, "") : "";
+                result.Add(new Number {
+                    DirectLead = prefix.Length == 0 && (DirectNumericLead.IsMatch(lead) ||
+                        (lead.EndsWith("为",StringComparison.Ordinal) && CorrectedLead.IsMatch(lead))),
+                    OrdinalLead = prefix.Length == 0 && lead.EndsWith("第", StringComparison.Ordinal),
+                    Withdrawn = tail.Contains("为") && CorrectedTail.IsMatch(Spaces.Replace(tail, "")),
+                    Prefix = prefix, Digits = digits, Suffix = suffix, IsDestinationContext = isDestination, IsCasualContext = isCasual,
                     IsQueuePlace = place, IsDirectedFragment = directed && Regex.IsMatch(queueTail, @"^号?[\s，。！？、,.!?]*$"),
                     IsBareCall = prefix.Length == 0 && suffix.Length == 0 && BareQueueLead.IsMatch(before) &&
                         (action || queueTail.StartsWith("号", StringComparison.Ordinal)),
@@ -218,7 +234,9 @@ namespace EchoGuardDesktop
             if (!target.Success || !CanHandle(task)) return false;
             foreach (Number number in Extract(text))
                 if (IsClosedExact(number, task, target, strictQueue) &&
-                    (!requireCallAction || task.Category != TaskCategory.QUEUE_NUMBER || number.HasCallAction)) return true;
+                    (!requireCallAction || task.Category != TaskCategory.QUEUE_NUMBER ||
+                        (number.HasCallAction && !number.Withdrawn && (number.Prefix.Length != 0 ||
+                            number.DirectLead || StrictQueueTarget(task) == null)))) return true;
             return false;
         }
         /// <summary>要求同一句话中存在两个互不重叠的完整目标识别串，防止将单个模糊叫号误拆分为两个任务。</summary>
@@ -301,6 +319,12 @@ namespace EchoGuardDesktop
             return target;
         }
 
+        internal static string StrictQueueDigits(WatchTask task)
+        {
+            var target = StrictQueueTarget(task);
+            return target == null ? null : target.Groups[2].Value;
+        }
+
         // Do not add 领悟 to the normal number parser. Outside this whole utterance
         // it is an ordinary word. In particular 二十领悟 must never become 25.
         // Decode a spoken prefix before looking at any tasks. No missing letters.
@@ -368,7 +392,8 @@ namespace EchoGuardDesktop
             foreach (Number n in Extract(match.MatchedSnippet ?? "")) {
                 if (n.HasUnparsedEnding || n.IsContextualNonIdentifier(task) || n.Prefix != prefix || n.Suffix.Length != 0 ||
                     n.Digits != t.Groups[2].Value) continue;
-                if (n.HasCallEvidence && !n.IsDirectedFragment) return match;
+                if (n.Withdrawn || (prefix.Length == 0 && !n.DirectLead && !n.OrdinalLead)) continue;
+                if (n.HasCallEvidence && !n.IsDirectedFragment && (prefix.Length != 0 || n.DirectLead)) return match;
                 found = true;
             }
             if (!found) return null;
@@ -397,7 +422,8 @@ namespace EchoGuardDesktop
             Match target = StrictQueueTarget(task);
             if (target == null) return true;
             string prefix = target.Groups[1].Value.ToUpperInvariant(), digits = target.Groups[2].Value;
-            Predicate<Number> complete = n => ReviewableCall(n, task) && n.Prefix == prefix &&
+            Predicate<Number> complete = n => !n.Withdrawn && ReviewableCall(n, task) && n.Prefix == prefix &&
+                (prefix.Length != 0 || n.DirectLead || n.OrdinalLead) &&
                 n.Digits == digits && n.Suffix.Length == 0;
             if (!Extract(reviewed).Exists(complete)) return false;
             if (string.IsNullOrWhiteSpace(primary)) return true;
@@ -405,6 +431,14 @@ namespace EchoGuardDesktop
             // An independent complete call in the same sentence takes precedence.
             var spoken = Extract(primary);
             if (spoken.Exists(complete)) return true;
+            if (spoken.Exists(n => n.Withdrawn && n.Prefix == prefix && n.Digits == digits)) return false;
+            if (prefix.Length == 0) {
+                // Compatibility folding may veto a review. It never creates a positive match.
+                string folded = SpacedLetter.Replace(primary.Normalize(System.Text.NormalizationForm.FormKC), "");
+                var vetoes = folded == primary ? spoken : Extract(folded);
+                if (vetoes.Exists(n => n.Digits == digits && (n.Prefix.Length != 0 ||
+                    n.Suffix.Length != 0 || n.IsQueuePlace))) return false;
+            }
             // Protect a truncated X200 even outside the much narrower X205 recovery grammar.
             if (spoken.Exists(n => n.HasUnparsedEnding && n.Prefix == prefix && n.Digits == digits)) return false;
             if (OnlyNamesPlace(spoken, task, prefix, digits, "")) return false;

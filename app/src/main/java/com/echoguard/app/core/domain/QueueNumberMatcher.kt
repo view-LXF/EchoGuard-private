@@ -113,6 +113,18 @@ object QueueNumberMatcher {
     // a listener who entered digits only. Keep the evidence local to this mention.
     enum class NumericLead { DIRECT, ORDINAL, SINGLE_SYLLABLE, UNKNOWN }
 
+    private val separatedLetter = Regex("""[A-Za-zＡ-Ｚａ-ｚ][\s·•・.‐–—-]*$""")
+    // Only the immediately preceding customer is withdrawn. A change of window,
+    // a second independent call or an incomplete correction cannot cancel it.
+    private const val CHANGE = """(?:更正为|改为|应为)[，,、：:]*请?"""
+    private const val CUSTOMER = "(?:顾客|旅客|乘客|患者|客人|先生|女士)"
+    private const val PREVIOUS = "号$CUSTOMER?[，,。；;、]*$CHANGE"
+    private val correctedLead = Regex("[0-9零〇幺一二两三四五六七八九十百千万]$PREVIOUS$")
+    private val correctedTail = Regex(
+        "^$PREVIOUS[A-Za-zＡ-Ｚａ-ｚ]?[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}号" +
+            "(?:$CUSTOMER|[，,。！？!?]*$)"
+    )
+
     private val directNumericLead = Regex(
         """(?:请|轮到|叫到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|排队号码|取餐号码)(?:是|为)?)[，,、：:]*$"""
     )
@@ -120,7 +132,8 @@ object QueueNumberMatcher {
     private fun numericLead(before: String): NumericLead {
         val lead = before.filterNot(Char::isWhitespace)
         return when {
-            lead.isEmpty() || directNumericLead.containsMatchIn(lead) -> NumericLead.DIRECT
+            lead.isEmpty() || directNumericLead.containsMatchIn(lead) ||
+                (lead.endsWith("为") && correctedLead.containsMatchIn(lead)) -> NumericLead.DIRECT
             lead.endsWith("第") -> NumericLead.ORDINAL
             // One unrecognized Mandarin syllable in place of 请 may support a
             // secondary manual review only. Never assign that syllable a letter.
@@ -141,7 +154,9 @@ object QueueNumberMatcher {
         val repeatedPlaceMarker: Boolean = false,
         val ambiguousCall: Boolean = false,
         val hasCallEvidence: Boolean = false,
-        val numericLead: NumericLead = NumericLead.UNKNOWN
+        val numericLead: NumericLead = NumericLead.UNKNOWN,
+        val hasSeparatedLetter: Boolean = false,
+        val withdrawn: Boolean = false
     ) {
         fun isContextualNonIdentifier(task: WatchTask): Boolean =
             isCasualContext || (isDestinationContext && task.category != TaskCategory.STATION_GATE)
@@ -250,6 +265,8 @@ object QueueNumberMatcher {
                 hasPlaceSuffix = hasPlaceSuffix(tail, directed) || (directed && counter),
                 // Service names may still grow into a window even after the verb.
                 hasCallAction = action && !counter,
+                hasSeparatedLetter = prefix.isEmpty() && separatedLetter.containsMatchIn(before),
+                withdrawn = '为' in tail && correctedTail.containsMatchIn(tail.filterNot(Char::isWhitespace)),
                 numericLead = if (prefix.isEmpty() && suffix.isEmpty()) numericLead(before) else NumericLead.UNKNOWN,
                 hasCallEvidence = closed && hasCallEvidence(before, prefix, tail, action),
                 repeatedPlaceMarker = repeatedMarker.containsMatchIn(tail) &&
