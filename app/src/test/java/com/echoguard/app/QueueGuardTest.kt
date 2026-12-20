@@ -35,6 +35,16 @@ class QueueGuardTest {
         assertFalse(QueueGuard.conflict("请到二号窗口", a))
     }
 
+    @Test fun onlyExplicitSecondaryCustomersBlockIndependentConfirmation() {
+        for (text in listOf("请第三十八号顾客", "请第三三十八号顾客", "请到38号窗口",
+            "请B38号取餐窗口", "请B38号顾客和A38号顾客")) {
+            assertFalse(text, QueueGuard.conflictingCustomer(text, a))
+        }
+        for (text in listOf("请38号顾客", "请B38号取药", "请比三十八号顾客", "请Ｂ３８号顾客"))
+            assertTrue(text, QueueGuard.conflictingCustomer(text, a))
+        assertTrue(QueueGuard.conflict("请第三十八号顾客", a))
+    }
+
     @Test fun supplementaryRoutesRespectConflictingTopTranscripts() {
         val yes = "请A38号顾客"
         val no = "请B38号顾客"

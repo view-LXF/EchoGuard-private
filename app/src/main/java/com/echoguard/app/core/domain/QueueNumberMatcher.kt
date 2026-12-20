@@ -123,6 +123,10 @@ object QueueNumberMatcher {
     private const val CHANGE = """再?(?:更正为|改为|应为)[，,、：:]*请?"""
     private const val CUSTOMER = "(?:顾客|旅客|乘客|患者|客人|先生|女士)"
     private const val PREVIOUS = "(?:号$CUSTOMER?|$CUSTOMER)[，,。；;、]*$CHANGE"
+    private val customerTail = Regex("^号(?:$CUSTOMER|$SERVICE_ACTION)")
+    internal fun isCustomerTail(tail: String) =
+        customerTail.containsMatchIn(tail) && !hasPlaceSuffix(tail)
+
     private val correctedLead = Regex("[0-9零〇幺一二两三四五六七八九十百千万]$PREVIOUS$")
     private val correctedPrefix = aliases.keys.joinToString("|", "(?:[A-Za-zＡ-Ｚａ-ｚ]|第|", ")?", transform = { Regex.escape(it) })
     private val correctedTail = Regex(

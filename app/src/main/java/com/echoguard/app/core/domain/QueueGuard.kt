@@ -30,10 +30,18 @@ object QueueGuard {
         }
 
     /** Block an unambiguous call, including a bare number when a prefix was expected. */
-    fun conflict(text: String, task: WatchTask): Boolean {
+    fun conflict(text: String, task: WatchTask): Boolean = conflict(text, task, secondary = false)
+
+    /** A secondary transcript can veto a different explicit customer, never resolve an ordinal. */
+    internal fun conflictingCustomer(text: String, task: WatchTask): Boolean =
+        conflict(text, task, secondary = true)
+
+    private fun conflict(text: String, task: WatchTask, secondary: Boolean): Boolean {
         val code = key(task) ?: return false
         // Substituted homophones may support a review, but cannot establish a competing call.
-        val normalized = text.replace(spaces, "")
+        if (text.isBlank()) return false
+        val normalized = if (secondary) java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
+            .filterNot(Char::isWhitespace) else text.replace(spaces, "")
         if (full(normalized, task, code, true)) return false
         if (QueueNumberMatcher.extract(normalized).any {
                 it.hasPlaceSuffix && it.prefix + it.digits + it.suffix == code
@@ -43,6 +51,11 @@ object QueueGuard {
             val prefix = hit.groupValues[1]
             val number = hit.groupValues[2]
             val parsed = QueueNumberMatcher.parseChineseNumber(number) ?: return@any false
+            if (secondary) {
+                if (prefix in setOf("第", "地", "的") || parsed.length !in 2..5) return@any false
+                val tail = normalized.substring(hit.groups[2]!!.range.last + 1)
+                if (!QueueNumberMatcher.isCustomerTail(tail)) return@any false
+            }
             val token = QueueNumberMatcher.extract("请$prefix$number" + "号顾客").singleOrNull() ?: return@any false
             if (prefix == "第" && code.first().isLetter()) return@any true
             val known = prefix.isEmpty() || QueueNumberMatcher.isExactPrefix(prefix, token.prefix) ||

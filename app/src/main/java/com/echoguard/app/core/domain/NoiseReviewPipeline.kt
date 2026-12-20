@@ -72,10 +72,8 @@ object NoiseReviewPipeline {
         if (QueueDelivery.repeatedLocation(primary, task) || QueueDelivery.repeatedLocation(dialectText, task) ||
             QueueDelivery.repeatedLocation(result.reviewedText, task))
             return result.copy(match = null, path = "location")
-        // The optional prefix path already validates an ordinal against two fixed
-        // readings and an unprompted letter. An ordinal alone isn't a fourth veto.
-        if (protectBare && ((result.path != "queue_prefix" && QueueGuard.conflict(dialectText, task)) ||
-                (cleaned != result.reviewedText && QueueGuard.conflict(cleaned, task))))
+        if (protectBare && (QueueGuard.conflictingCustomer(dialectText, task) ||
+                (cleaned != result.reviewedText && QueueGuard.conflictingCustomer(cleaned, task))))
             return result.copy(match = null, path = "contradiction")
         if (protectBare && QueueDelivery.blocksBareReview(task, result.reviewedText, primary, dialectText,
                 if (cleaned == result.reviewedText) "" else cleaned,
