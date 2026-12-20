@@ -1,5 +1,13 @@
 # 如何复核听界的叫号实验
 
+## 混合排号补充回归
+
+`verify_all.py --kotlin` 现在先核对存档，再执行 [mixed_regression.py](mixed_regression.py)。仓库内历史文件名 `current.json` 代表冻结的角色证据版本，重放命令 `current` 继续复现它，`live` 使用最新严格规则。单独运行混合对照也需要已编译的 `ReviewReplay`。它会对相同的 292 份转写交叉检查 1,460 个目标配对，再比较其他场景的 1,741 对。原始组和新组分别报告，见[解读与限制](../../docs/experiments/mixed-queue/README.md)。
+
+私库分支 `fix/queue-reliability` 的推送提交含 `[queue-ci]` 时，[工作流](../../.github/workflows/queue-pairs.yml)会在新建的临时标准 Linux 作业里运行 Python、Mono 和 JVM 检查。它需要完整提交历史，以复算 6254cf4、4bce4a4 和 c8b9ef1 的对照。单独编译 Kotlin 时用简化的 Immutable 标记，不构建 Compose 界面或 APK。Mono 只运行规则与事件追踪，不启动应用程序。首轮可能下载构建依赖，不下载声学模型，不上传原音或构建产物。
+
+## 原有记录和评测环境
+
 从工程根目录运行。最快的核验只依赖 Python 3.10 或更新版本和仓库中的文件，不访问手机、扬声器、麦克风或网络。请选择与需求对应的层次。表格校验能发现缺项、错位及汇总错误，无法独立重建已经过去的现场。
 
 新增的[顾客与窗口对照](../../docs/experiments/counter-check/README.md)单独保留三个批次。运行 `python -X utf8 scripts/queue_eval/counter_report.py --folder build/mobile` 后打开 `build/mobile/叫号对照.html`。它先校验数据，再生成可筛选的单文件页面。无需音频文件和浏览器插件。

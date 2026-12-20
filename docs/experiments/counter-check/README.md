@@ -1,5 +1,7 @@
 # 顾客叫号还是窗口指引
 
+本文和各组的 `current.json` 保留当时发布的角色证据版本。后续[混合排号对照](../mixed-queue/README.md)为同一转写补齐 5 种监听目标，发现另有字母号丢前缀后误报给纯数字用户的情况。下文的 0/120 只适用于指定目标。
+
 等 B53 时，“请前往 B53 号取件窗口领取包裹”说的是地点。原版把这段合成语音自动报给了顾客，本版未提示。可在第三组中查找 `v2_53_desk_B`，对照[原句](challenge/manifest.json)、[转写](challenge/observations.json)、[原版决定](challenge/bd7644a.json)和[本版决定](challenge/current.json)。
 
 **本轮最明确的变化是减少窗口误提示。** 第三组 120 个干扰中，误提示从 20 个降到 0 个。54 个真叫号中，有提示的从 18 个增至 24 个。新增的 6 个全是“轮到”开头的纯数字叫号，全部需要人工核对。带字母的 48 个真叫号仍只提示 18 个，自动提醒仍只有 2 个。结果只适用于本次合成语音和整句判定。
@@ -53,7 +55,7 @@ python -X utf8 scripts/queue_eval/counter_check.py --challenge --verify
 python -X utf8 scripts/queue_eval/counter_report.py --folder build/mobile
 ~~~
 
-在[复核说明](../../../scripts/queue_eval/README.md)中准备好 Android 编译环境后，可以对三组转写重新跑当前 Kotlin 规则。历史版只核对归档摘要。要重新计算某个历史版，可另向 `counter_check.py` 传 `--classes` 并指定该版已编译的 `kotlin-classes` 目录，其中应有 `debug` 和 `debugUnitTest`。用 `--output` 指向归档之外的新文件。
+在[复核说明](../../../scripts/queue_eval/README.md)中准备好 Android 编译环境后，可以对三组转写分别复算已发布的角色证据规则和最新严格规则。更早的版本只核对归档摘要。要重新计算某个历史版，可另向 `counter_check.py` 传 `--classes` 并指定该版已编译的 `kotlin-classes` 目录，其中应有 `debug` 和 `debugUnitTest`。用 `--output` 指向归档之外的新文件。
 
 ~~~powershell
 .\gradlew.bat -PnationalInstall=true :app:compileDebugUnitTestKotlin
