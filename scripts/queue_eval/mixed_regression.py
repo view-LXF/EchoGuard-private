@@ -62,6 +62,7 @@ def compare_other_studies():
     try:
         vocab = proc.stdout.readline().strip().split('\t')
         total = 0
+        lost, worsened, downgraded = [], [], []
         for name, (source, scored) in delivery.STUDIES.items():
             data = read(delivery.DATA/(source+'.json'))
             check(data['vocabulary'] == vocab, 'Different vocabulary')
@@ -76,8 +77,18 @@ def compare_other_studies():
                 counts[label, prior['result'], result['result']] += 1
                 if prior != result:
                     print('changed external pair', name, trial['id'], target, label, prior, result)
+                if trial['positive'] and prior['result'] != 'MISS':
+                    if result['result'] == 'MISS':
+                        lost.append(trial['id'])
+                    elif prior['result'] == 'AUTO' and result['result'] == 'REVIEW':
+                        downgraded.append(trial['id'])
+                if not trial['positive'] and (prior['result'] == 'MISS' and result['result'] != 'MISS' or
+                        prior['result'] != 'AUTO' and result['result'] == 'AUTO'):
+                    worsened.append(trial['id'])
                 total += 1
             print('Other suite', name, sorted(counts.items()))
+        print('Other studies: lost', lost, 'worsened negatives', worsened, 'downgrades', downgraded)
+        check(not lost and not worsened, 'Delivery regression outside the mixed-prefix study')
         check(total == 1741, 'Missing other studies')
         print('PASS 1741 additional script/target comparisons on fixed decodes')
     finally:

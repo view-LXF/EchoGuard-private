@@ -111,7 +111,7 @@ object QueueNumberMatcher {
     // A noisy syllable immediately before the digits can be a lost ticket letter.
     // The ordinal 第 also collides with spoken D. Neither can justify interrupting
     // a listener who entered digits only. Keep the evidence local to this mention.
-    enum class NumericLead { DIRECT, ORDINAL, UNKNOWN }
+    enum class NumericLead { DIRECT, ORDINAL, SINGLE_SYLLABLE, UNKNOWN }
 
     private val directNumericLead = Regex(
         """(?:请|轮到|叫到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|号码)(?:是|为)?)[，,、：:]*$"""
@@ -122,6 +122,9 @@ object QueueNumberMatcher {
         return when {
             lead.isEmpty() || directNumericLead.containsMatchIn(lead) -> NumericLead.DIRECT
             lead.endsWith("第") -> NumericLead.ORDINAL
+            // One unrecognized Mandarin syllable in place of 请 may support a
+            // secondary manual review only. Never assign that syllable a letter.
+            lead.length == 1 && lead[0] in '\u4e00'..'\u9fff' -> NumericLead.SINGLE_SYLLABLE
             else -> NumericLead.UNKNOWN
         }
     }

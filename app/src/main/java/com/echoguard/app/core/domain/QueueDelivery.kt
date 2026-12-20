@@ -29,7 +29,8 @@ internal object QueueDelivery {
         val found = mentions(match.matchedSnippet, match.task)
         val calls = found.filterNot {
             it.hasPlaceSuffix || it.repeatedPlaceMarker || it.isContextualNonIdentifier(match.task) ||
-                (bare && it.numericLead == QueueNumberMatcher.NumericLead.UNKNOWN)
+                (bare && it.numericLead != QueueNumberMatcher.NumericLead.DIRECT &&
+                    it.numericLead != QueueNumberMatcher.NumericLead.ORDINAL)
         }
         if (calls.isEmpty()) return null
         if (match.level != MatchLevel.HIGH_CONFIDENCE ||
@@ -44,15 +45,23 @@ internal object QueueDelivery {
 
     /** An explicit letter for the same suffix cannot be removed by a second decoder.
      * A separate, complete call for the numeric ticket in the same text still counts. */
-    fun blocksBareReview(task: WatchTask, reviewed: String, vararg prior: String): Boolean {
+    fun blocksBareReview(task: WatchTask, reviewed: String, vararg prior: String,
+        fixedPair: Boolean = false): Boolean {
         val code = QueueGuard.key(task)?.takeIf { it.first().isDigit() } ?: return false
         fun calls(text: String) = QueueNumberMatcher.extract(text).filter {
             it.digits == code && !it.hasPlaceSuffix && !it.repeatedPlaceMarker && !it.isContextualNonIdentifier(task)
         }
         fun supported(n: QueueNumberMatcher.SpokenNumber) =
             n.prefix.isEmpty() && n.suffix.isEmpty() && n.isRightBoundaryClosed &&
-                n.numericLead != QueueNumberMatcher.NumericLead.UNKNOWN
-        if (calls(reviewed).none(::supported)) return true
+                (n.numericLead == QueueNumberMatcher.NumericLead.DIRECT ||
+                    n.numericLead == QueueNumberMatcher.NumericLead.ORDINAL)
+        // queue_pair has already checked two exact fixed-vocabulary identifiers.
+        // Its displayed text is the raw primary, not the evidence used to choose it.
+        if (!fixedPair && calls(reviewed).none {
+                supported(it) || (it.numericLead == QueueNumberMatcher.NumericLead.SINGLE_SYLLABLE &&
+                    it.hasCallAction && it.isRightBoundaryClosed && it.prefix.isEmpty() && it.suffix.isEmpty() &&
+                    prior.none { previous -> previous.filterNot(Char::isWhitespace) == reviewed.filterNot(Char::isWhitespace) })
+            }) return true
         return prior.any { text ->
             val found = calls(text)
             found.any { it.prefix.isNotEmpty() || it.suffix.isNotEmpty() } && found.none(::supported)

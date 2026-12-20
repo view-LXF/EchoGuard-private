@@ -42,6 +42,20 @@ class QueueDeliveryTest {
         assertEquals(QueueDecision.AUTO, QueueComparison.decide(views("请038号顾客取餐"), "038", true).decision)
     }
 
+    @Test fun oneUnclearSyllableCanOnlySupportASecondaryManualCheck() {
+        val ticket = task("471")
+        val text = "平四七一号顾客到窗口取餐"
+        assertNull(decide("471", text))
+        assertFalse(QueueDelivery.blocksBareReview(ticket, text, "没听清"))
+        assertTrue(QueueDelivery.blocksBareReview(ticket, text, "请A471号顾客"))
+        assertTrue(QueueDelivery.blocksBareReview(ticket, "请为471号顾客", "没听清"))
+        assertTrue(QueueDelivery.blocksBareReview(ticket, "平471号取餐窗口", "没听清"))
+        assertEquals(MatchLevel.FUZZY_SUSPECT,
+            DialectReviewPolicy.choose("没听清", text, listOf(ticket), 0, strictQueue = true)?.level)
+        assertFalse(QueueDelivery.blocksBareReview(ticket, "听不清", "听不清", fixedPair = true))
+        assertTrue(QueueDelivery.blocksBareReview(ticket, "听不清", "请B471号顾客", fixedPair = true))
+    }
+
     @Test fun ordinalAndDirectMentionsDoNotShareAnEarlyBoundary() {
         val ticket = task("38")
         val tracker = SpeechEventTracker(strictQueue = { true })

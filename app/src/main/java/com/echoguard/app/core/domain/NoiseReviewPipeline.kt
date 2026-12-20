@@ -70,7 +70,8 @@ object NoiseReviewPipeline {
         if (QueueDelivery.repeatedLocation(primary, task) || QueueDelivery.repeatedLocation(dialectText, task) ||
             QueueDelivery.repeatedLocation(result.reviewedText, task))
             return result.copy(match = null, path = "location")
-        if (protectBare && QueueDelivery.blocksBareReview(task, result.reviewedText, primary, dialectText))
+        if (protectBare && QueueDelivery.blocksBareReview(task, result.reviewedText, primary, dialectText,
+                fixedPair = result.path == "queue_pair"))
             return result.copy(match = null, path = "incomplete")
         return result
     }
