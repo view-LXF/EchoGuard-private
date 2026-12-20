@@ -52,7 +52,10 @@ internal object QueueDelivery {
     // A decoder can omit 号. Compatibility folding is only a veto. A separate
     // customer in the original text must not be manufactured by normalization.
     private val customerCode = Regex(
-        """(?<![A-Za-z0-9])([A-Za-z])([0-9零〇幺一二两三四五六七八九十百千万]{2,8})号?(?:顾客|旅客|乘客|患者|客人|先生|女士)"""
+        // A stray Latin character inside a noisy word does not identify a different
+        // customer. Require a call boundary before vetoing a manual letter review.
+        """(?:^|请|轮到|叫到|叫号|排号|下一位|下一个|取餐号|就诊号|和|与|及|[，,。、；;])(?:是|为)?[，,：:]*""" +
+            """([A-Za-z])([0-9零〇幺一二两三四五六七八九十百千万]{2,8})号?(?:顾客|旅客|乘客|患者|客人|先生|女士)"""
     )
 
     private fun customerCodes(text: String): Sequence<String> = customerCode.findAll(text).mapNotNull {

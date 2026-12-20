@@ -74,6 +74,18 @@ class QueueConflictTest {
         assertEquals(QueueDecision.REVIEW, decide(clear, clear))
     }
 
+    @Test fun conflictingViewsOnlyVetoWithAClearCallBoundary() {
+        val recorded = QueueObservation("哎三号可到报告烫头发", "敬I七五三号顾客道三号窗口头滩",
+            "敬爱七五三号顾客道三号窗口口产", "报告报告上", emptyList(), emptyList(), "", "号顾客到叫号窗口")
+        val verdict = QueueComparison.decide(recorded, "A753", true)
+        assertEquals(QueueVerdict(QueueDecision.REVIEW, "queue_retry", true), verdict)
+        for (clear in listOf("请I七五三号顾客", "下一位是Ｉ７５３顾客", "I753号顾客", "请I753顾客")) {
+            assertEquals(clear, QueueDecision.MISS,
+                QueueComparison.decide(recorded.copy(dialect = clear), "A753", true).decision)
+        }
+        assertEquals(QueueDecision.MISS, QueueComparison.decide(recorded, "753", true).decision)
+    }
+
     @Test fun normalizedOtherCustomerCanOnlyVeto() {
         val target = task("A38")
         val clear = "请A38号顾客"

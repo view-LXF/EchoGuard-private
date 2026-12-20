@@ -109,8 +109,16 @@ def compare_matrix():
 
 def compare_other_studies():
     proc = replay.kotlin()
+    folder = os.environ.get('QUEUE_COMPARISONS')
+    versions = {}
     try:
+        if folder:
+            for ref in ('8000abe', 'ffaf396'):
+                versions[ref] = replay.kotlin(Path(folder)/ref)
         vocab = proc.stdout.readline().strip().split('\t')
+        for version in versions.values():
+            check(version.stdout.readline().strip().split('\t') == vocab, 'Historical vocabulary changed')
+        unexpected = []
         total = 0
         lost, worsened, downgraded = [], [], []
         for name, (source, scored) in delivery.STUDIES.items():
@@ -123,16 +131,24 @@ def compare_other_studies():
                 raw = obs[trial['id']]
                 prior = evaluate(proc, raw, target, current=True)['guard']
                 result = evaluate(proc, raw, target, live=True)['guard']
+                if versions:
+                    accepted, rejected = (evaluate(p, raw, target, live=True)['guard'] for p in versions.values())
+                    if accepted != rejected or result != accepted:
+                        print('Other three-way', name, trial['id'], target,
+                              '8000abe', accepted, 'ffaf396', rejected, 'live', result)
+                    if result != accepted:
+                        unexpected.append((name, trial['id'], target, accepted, result))
                 label = 'pos' if trial['positive'] else 'neg'
                 counts[label, prior['result'], result['result']] += 1
                 if prior != result:
                     print('changed external pair', name, trial['id'], target, label, prior, result)
-                    check((name, trial['id'], target, label) in {
+                    known = (name, trial['id'], target, label) in {
                         ('legacy', 'ho_k_9207', '9207', 'pos'),
                         ('holdout', 'v1_13_positive_pcafe', '42', 'pos'),
-                    } and prior == {'result': 'AUTO', 'path': 'main', 'retried': False}
-                      and result == {'result': 'REVIEW', 'path': 'dialect', 'retried': False},
-                          f"Unexpected change in {name} {trial['id']} {target}")
+                    }
+                    if not (known and prior == {'result': 'AUTO', 'path': 'main', 'retried': False}
+                            and result == {'result': 'REVIEW', 'path': 'dialect', 'retried': False}):
+                        unexpected.append((name, trial['id'], target, prior, result))
                 if trial['positive'] and prior['result'] != 'MISS':
                     if result['result'] == 'MISS':
                         lost.append(trial['id'])
@@ -144,14 +160,16 @@ def compare_other_studies():
                 total += 1
             print('Other suite', name, sorted(counts.items()))
         print('Other studies: lost', lost, 'worsened negatives', worsened, 'downgrades', downgraded)
+        check(not unexpected, f'Changed external decisions: {unexpected!r}')
         check(not lost and not worsened, 'Delivery regression outside the mixed-prefix study')
         check(sorted(downgraded) == ['ho_k_9207', 'v1_13_positive_pcafe'], 'Changed downgrade set')
         check(total == 1741, 'Missing other studies')
         print('PASS 1741 additional script/target comparisons on fixed decodes')
     finally:
-        proc.stdin.close()
-        proc.wait()
-    check(proc.returncode == 0, 'Kotlin scorer failed')
+        for runner in (proc, *versions.values()):
+            runner.stdin.close()
+            runner.wait()
+    check(all(p.returncode == 0 for p in (proc, *versions.values())), 'Kotlin scorer failed')
 
 
 if __name__ == '__main__':
