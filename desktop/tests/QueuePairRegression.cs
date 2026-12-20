@@ -248,6 +248,31 @@ namespace EchoGuardDesktop
                 Check(!QueueNumberMatcher.AcceptsQueueReview(other, "请38号顾客", bare), "borrowed bare call " + other);
             Check(QueueNumberMatcher.AcceptsQueueReview("请A38号顾客和请38号顾客", "请38号顾客", bare),
                 "independent numeric call");
+            var changing = new SpeechEventTracker(true);
+            changing.ReconcileTasks(new[] { bare, Ticket("A38") });
+            changing.Offer(QueueNumberMatcher.MatchNumber("请38号顾客", bare), 16000);
+            changing.ReconcileTasks(new[] { Ticket("38") });
+            Check(changing.PollInstantWake(16000).Count == 0 && changing.Advance(25600, false, false).Count == 0,
+                "deleting a competitor released a stale partial");
+            changing.ReconcilePrimaryText("请A38号顾客", true);
+            Check(changing.Advance(27000, false, true).Count == 0, "retracted call");
+            changing.Reset();
+            changing.ReconcileTasks(new[] { bare, Ticket("A038") });
+            changing.Offer(QueueNumberMatcher.MatchNumber("请38号顾客", bare), 28000);
+            Check(changing.PollInstantWake(28000).Count == 1, "leading zero belongs to different digits");
+            changing.ReconcileTasks(new[] { Ticket("A038") });
+            Check(changing.Advance(30000, false, true).Count == 0, "removed task was still pending");
+            foreach (var pair in new[] {
+                new[] { "请A38号顾客，更正为比三十八号顾客", "B38" },
+                new[] { "请A38号顾客，改为，038号顾客", "038" },
+                new[] { "请38号顾客，改为A38号，改为B38号顾客", "B38" },
+                new[] { "请38号顾客，更正为A3", "38" }
+            })
+                foreach (var target in new[] { "38", "038", "A38", "B38" }) {
+                    var actual = QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(pair[0], Ticket(target)));
+                    Check(target == pair[1] ? actual != null && actual.Level == MatchLevel.HIGH_CONFIDENCE :
+                        actual == null, "correction " + pair[0] + " / " + target);
+                }
             Check(Early(Ticket("A38"), correction) == 1, "corrected ticket not called");
             Check(Early(bare, "请38号顾客，改为A38号窗口取餐") == 1, "window change canceled customer");
         }

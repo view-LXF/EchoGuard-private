@@ -11,6 +11,67 @@ class QueueConflictTest {
     private fun direct(code: String, text: String) =
         QueueNumberMatcher.match(text, task(code))?.let(QueueDelivery::primary)?.level
 
+    @Test fun removingCompetitorCannotFinalizeAnOldPartial() {
+        val bare = task("38")
+        val letter = task("A38")
+        for (strict in listOf(true, false)) {
+            val tracker = SpeechEventTracker(strictQueue = { strict })
+            tracker.reconcileTasks(listOf(bare, letter))
+            val partial = QueueNumberMatcher.match("请38号顾客取餐", bare)!!
+            tracker.offer(partial, 16000)
+            tracker.reconcileTasks(listOf(bare))
+            assertEquals(!strict, tracker.pollInstantWake(16000).isNotEmpty())
+            assertEquals(!strict, tracker.advance(25600, false).isNotEmpty())
+            tracker.reconcilePrimaryText("请A38号顾客取餐", true)
+            assertTrue(tracker.advance(27000, false, true).isEmpty())
+            tracker.reset()
+            tracker.reconcileTasks(listOf(bare, task("A038")))
+            tracker.offer(partial, 28000)
+            assertEquals(listOf("38"), tracker.pollInstantWake(28000).map { it.task.keyword })
+            tracker.reconcileTasks(listOf(letter))
+            assertTrue(tracker.advance(30000, false, true).isEmpty())
+        }
+    }
+
+    @Test fun spokenCorrectionsPunctuationAndChains() {
+        for ((text, expected) in listOf(
+            "请A38号顾客，更正为比三十八号顾客" to "B38",
+            "请A38号顾客，改为，038号顾客" to "038",
+            "请38号顾客，改为A38号，改为B38号顾客" to "B38",
+            "请38号顾客，改为A38号窗口取餐" to "38",
+            "请38号顾客，更正为A3" to "38"
+        )) {
+            val heard = listOf("38", "038", "A38", "B38").filter { direct(it, text) != null }
+            assertEquals(text, listOf(expected), heard)
+            assertEquals(text, MatchLevel.HIGH_CONFIDENCE, direct(expected, text))
+        }
+    }
+
+    @Test fun eitherAlternativeCanWithdrawOrPointToAWindow() {
+        val clear = "请A38号顾客取餐"
+        fun decide(a: String, b: String) = QueueComparison.decide(
+            QueueObservation("", "", "", "", listOf(a), listOf(b), "", ""), "A38", true
+        ).decision
+        for (invalid in listOf("请A38号顾客，更正为B38号顾客", "请到A38号窗口", "请A38号取餐窗口")) {
+            assertEquals(invalid, QueueDecision.MISS, decide(clear, invalid))
+            assertEquals(invalid, QueueDecision.MISS, decide(invalid, clear))
+        }
+        assertEquals(QueueDecision.REVIEW, decide(clear, clear))
+    }
+
+    @Test fun normalizedOtherCustomerCanOnlyVeto() {
+        val target = task("A38")
+        val clear = "请A38号顾客"
+        fun review(primary: String, secondary: String = clear) =
+            DialectReviewPolicy.choose(primary, secondary, listOf(target), 0, strictQueue = true)
+        for (text in listOf("请Ｂ３８ 号顾客", "请Ｂ·三十八号顾客", "请B38顾客，另请Ａ３８患者")) {
+            assertNull(text, review(text))
+        }
+        assertNull(review("听不清", "请B38顾客到A38号"))
+        assertNotNull(review("请B38顾客，另请A38患者"))
+        assertNotNull(review("请B38顾客和A38顾客取餐"))
+    }
+
     @Test fun competingTasksWaitForTheCorrectedFinal() {
         for ((first, last) in listOf("38" to "A38", "A38" to "38", "A38" to "B38")) {
             val tasks = listOf(task(first), task(last))
