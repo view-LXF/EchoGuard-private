@@ -1,0 +1,91 @@
+"""Compare strict mixed-prefix delivery with the published role-evidence rules.
+
+Both rules get identical target-independent synthetic transcripts. No recognizer
+is invoked. Each pair gets its own target. The unit is not a new recording.
+"""
+from collections import Counter
+import hashlib
+import json
+
+import counter_check as study
+import delivery
+from paired_regression import matrix, NEGATIVE, EXTRA, totals, verify_matrix
+from report import check, read, indexed
+from score import evaluate, replay
+
+
+def key(row):
+    return row['id'], row['target'], row['kind']
+
+
+def describe(label, pairs, arm):
+    before, after = zip(*pairs, strict=True)
+    values = Counter((a[arm]['result'], b[arm]['result']) for a, b in pairs)
+    print(label, arm, len(pairs), totals(before, arm), '->', totals(after, arm),
+          'changes', {a + '>' + b: n for (a, b), n in sorted(values.items()) if a != b})
+
+
+def compare_matrix():
+    baseline = verify_matrix()
+    pairs = []
+    for group in study.SIZES:
+        assignments = list(matrix(group))
+        old = baseline[group]
+        new = study.calculate(study.DATA/group, group, assignments=assignments, live=True)
+        for arm in ('text', 'audio'):
+            study.validate_decisions(new['rows'], arm)
+        for before, after in zip(old['rows'], new['rows'], strict=True):
+            check(key(before) == key(after), 'Unpaired live trial')
+            if not before['target'].isdigit():
+                check(before == after, 'Letter changed: ' + before['id'])
+            pairs.append((before, after))
+    for kind in (*EXTRA, 'turn'):
+        part = [(a, b) for a, b in pairs if a['kind'] == kind]
+        for arm in ('text', 'audio'):
+            describe(kind, part, arm)
+        if kind in NEGATIVE:
+            check(not any(row['text']['result'] != 'MISS' for _, row in part),
+                  'Clear wrong target passed: ' + kind)
+            check(not any(row['audio']['result'] == 'AUTO' for _, row in part),
+                  'Cross-ticket automatic alert: ' + kind)
+    current = [after for _, after in pairs]
+    print('Live matrix digest', hashlib.sha256(json.dumps(current, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
+    for before, after in pairs:
+        if before['kind'] == 'letter_to_bare' and after['audio']['result'] == 'REVIEW':
+            print('residual same-suffix review', before['id'], before['audio']['result'], after['audio']['path'])
+        if before['kind'] in ('turn', 'bare_to_bare') and before != after:
+            print('changed numeric call', before['id'], before['audio'], after['audio'])
+
+
+def compare_other_studies():
+    proc = replay.kotlin()
+    try:
+        vocab = proc.stdout.readline().strip().split('\t')
+        total = 0
+        for name, (source, scored) in delivery.STUDIES.items():
+            data = read(delivery.DATA/(source+'.json'))
+            check(data['vocabulary'] == vocab, 'Different vocabulary')
+            obs = indexed(data['rows'])
+            counts = Counter()
+            for trial in read(delivery.DATA/(scored+'.json'))['rows']:
+                target = trial['target']
+                raw = obs[trial['id']]
+                prior = evaluate(proc, raw, target, current=True)['guard']
+                result = evaluate(proc, raw, target, live=True)['guard']
+                label = 'pos' if trial['positive'] else 'neg'
+                counts[label, prior['result'], result['result']] += 1
+                if prior != result:
+                    print('changed external pair', name, trial['id'], target, label, prior, result)
+                total += 1
+            print('Other suite', name, sorted(counts.items()))
+        check(total == 1741, 'Missing other studies')
+        print('PASS 1741 additional script/target comparisons on fixed decodes')
+    finally:
+        proc.stdin.close()
+        proc.wait()
+    check(proc.returncode == 0, 'Kotlin scorer failed')
+
+
+if __name__ == '__main__':
+    compare_matrix()
+    compare_other_studies()

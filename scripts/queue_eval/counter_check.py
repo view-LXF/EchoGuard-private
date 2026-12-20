@@ -128,7 +128,7 @@ def inputs(folder, group):
     return dict(manifestSha256Lf=digest(manifest), observationsSha256Lf=digest(captured)), data, decoded
 
 
-def calculate(folder, group, classes=None, *, assignments=None):
+def calculate(folder, group, classes=None, *, assignments=None, live=False):
     hashes, data, decoded = inputs(folder, group)
     lines = {key: line for key, _, line in plan(group)}
     proc = replay.kotlin(classes)
@@ -139,8 +139,8 @@ def calculate(folder, group, classes=None, *, assignments=None):
             # Isolate the text rule by sending only the script as a perfect primary transcript.
             text = dict(main=lines[key], dialect='', retry='', clean='', nb=[], nbClean=[], fixed='', fixedClean='')
             rows.append(dict(id=key, target=target, kind=kind,
-                             text=evaluate(proc, text, target, current=True)['guard'],
-                             audio=evaluate(proc, decoded[key], target, current=True)['guard']))
+                             text=evaluate(proc, text, target, current=True, live=live)['guard'],
+                             audio=evaluate(proc, decoded[key], target, current=True, live=live)['guard']))
     finally:
         proc.stdin.close()
         proc.wait()

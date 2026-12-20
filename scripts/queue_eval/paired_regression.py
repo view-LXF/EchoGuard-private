@@ -50,6 +50,7 @@ def totals(rows, arm):
 
 def verify_matrix():
     total = []
+    baseline = {}
     print('Outcomes are listed as AUTO / REVIEW / MISS. Frozen synthetic decodes only.')
     for group, (clips, size) in study.SIZES.items():
         folder = study.DATA/group
@@ -58,6 +59,7 @@ def verify_matrix():
         check(len(assignments) == len({(k, t) for k, t, _ in assignments}) == clips * 5,
               'Duplicate or missing target')
         calculated = study.calculate(folder, group, assignments=assignments)
+        baseline[group] = calculated
         actual = {(r['id'], r['target']): r for r in calculated['rows']}
         archived = read(folder/'current.json')
         matched = [actual[r['id'], r['target']] for r in archived['rows']]
@@ -94,8 +96,11 @@ def verify_matrix():
                 if any(r[arm]['result'] != 'MISS' for arm in ('text', 'audio')):
                     print('control alert', r['id'], r['target'], r['text']['result'], r['audio']['result'])
     sha = hashlib.sha256(json.dumps(total, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    check(sha == '935fe804a9aa96724a4bed61e968ede1beab0433e7ce7c8f9c044b8af3a469f9',
+          'Exploratory baseline changed since 66d1e13')
     print('Additional pair digest', sha)
     print('PASS 292 clips x 5 targets = 1460 pairs (492 published + 968 exploratory)')
+    return baseline
 
 
 if __name__ == '__main__':
