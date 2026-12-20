@@ -35,6 +35,11 @@ namespace EchoGuardDesktop
             });
             Test("service corrections withdraw only the superseded ticket", delegate {
                 foreach (var row in new[] {
+                    new[]{"请A38号顾客改为B38号去窗口办理", "B38"},
+                    new[]{"请A38号顾客改为B38号前往柜台", "B38"},
+                    new[]{"请A38号顾客改为B38号窗口办理", "A38"},
+                    new[]{"请A38号顾客取餐，更正为B38号顾客", "B38"},
+                    new[]{"请A38号取餐，改为B38号顾客", "B38"},
                     new[]{"请A38号顾客，改为B38号取餐", "B38"},
                     new[]{"请38号顾客，改为A38号顾客，再改为B38号顾客", "B38"},
                     new[]{"38号顾客改为A38顾客", "A38"},
@@ -47,6 +52,13 @@ namespace EchoGuardDesktop
                     Check(code == row[1] ? hit != null && hit.Level == MatchLevel.HIGH_CONFIDENCE : hit == null,
                         row[0] + " / " + code + " -> " + (hit == null ? "miss" : hit.Level.ToString()));
                 }
+            });
+            Test("customer correction changes both prefix and digits before directing the customer", delegate {
+                const string changed = "请A38号顾客改为B39号去窗口办理";
+                var next = new WatchTask { Id="next", Keyword="B39", Category=TaskCategory.QUEUE_NUMBER };
+                Check(QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(changed, Target)) == null, "old A38");
+                var hit = QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(changed, next));
+                Check(hit != null && hit.Level == MatchLevel.HIGH_CONFIDENCE, "corrected B39");
             });
             Test("affirmative calls are distinct from directions and negative statements", delegate {
                 var task = new WatchTask { Id="38", Keyword="38", Category=TaskCategory.QUEUE_NUMBER };

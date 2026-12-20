@@ -864,7 +864,7 @@ fun HomeScreen(
             var timeEdited by rememberSaveable(editingId) { mutableStateOf(false) }
             TaskComposer(state, initial = opened, defaultCategory = defaultCategory,
                 focusOnOpen = opened == null, onRequestStart = onToggleMonitoring,
-                onDurationEdited = { timeEdited = true }) { word, category, ttl ->
+                timeEdited = timeEdited, onDurationEdited = { timeEdited = true }) { word, category, ttl ->
                 if (opened == null) addQuick(word, category, ttl)
                 else onUpdateTask(opened, word, category, ttl, !timeEdited)
                 showEditor = false

@@ -118,6 +118,7 @@ internal fun TaskComposer(
     inline: Boolean = false,
     focusOnOpen: Boolean = false,
     onRequestStart: () -> Unit,
+    timeEdited: Boolean = false,
     onDurationEdited: () -> Unit = {},
     onSaveAndContinue: ((String, TaskCategory, Int?) -> Unit)? = null,
     onSave: (String, TaskCategory, Int?) -> Unit
@@ -254,6 +255,13 @@ internal fun TaskComposer(
         if (draft.permanent) {
             Text("姓名会一直保留，直到手动结束。", fontSize = 14.sp, color = c.textSecondary)
         } else {
+            val keptDeadline = initial?.expiresAtMs?.takeUnless { timeEdited }
+            if (keptDeadline != null) {
+                Text("按原计划 ${formatDeadline(keptDeadline)}。选择新时长后，从保存时重新计时。",
+                    fontSize = 14.sp, color = c.textSecondary)
+            } else if (initial != null) {
+                Text("从保存时开始计时。", fontSize = 14.sp, color = c.textSecondary)
+            }
             val presets = category.quickDurations()
             val other = customTime || ttl !in presets
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -263,7 +271,7 @@ internal fun TaskComposer(
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             group.forEach { preset ->
                                 val more = preset == 0
-                                val selectedTime = if (more) other else !other && preset == ttl
+                                val selectedTime = keptDeadline == null && (if (more) other else !other && preset == ttl)
                                 Box(Modifier.weight(1f)) {
                                     Surface(
                                         selected = selectedTime, shape = fieldShape,
@@ -282,7 +290,7 @@ internal fun TaskComposer(
                                         val label = when {
                                             !more -> "$preset 分钟"
                                             customTime -> "自定义"
-                                            other && ttl != null -> "$ttl 分钟"
+                                            other && ttl != null && keptDeadline == null -> "$ttl 分钟"
                                             else -> "更多"
                                         }
                                         Box(contentAlignment = Alignment.Center) {

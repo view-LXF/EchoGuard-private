@@ -14,6 +14,22 @@ class SpeechEventTrackerTest {
         tracker.offer(PinyinFuzzyMatcher.MatchEvaluation(task, .95f, level, "请${task.keyword}号取餐"), end)
     }
 
+    @Test fun strictSingleHitWaitsEvenForShortAndCompoundQueueNumbers() {
+        for (code in listOf("A1", "AB38", "38A")) {
+            val task = original.copy(keyword = code)
+            val once = SpeechEventTracker(waitForQueueFinal = { true }, strictQueue = { true })
+            val partial = "请${code}号顾客"
+            val match = requireNotNull(QueueNumberMatcher.match(partial, task))
+            assertEquals(code, MatchLevel.HIGH_CONFIDENCE, match.level)
+            once.offer(match, 16_000)
+            assertTrue(code, once.pollInstantWake(16_000).isEmpty())
+            assertTrue(code, once.advance(24_800, false).isEmpty())
+            assertTrue(code, once.advance(58_000, false).isEmpty())
+            once.reconcilePrimaryText(partial, true)
+            assertSame(code, task, once.advance(59_000, true, true).single().match.task)
+        }
+    }
+
     @Test fun firstHitWaitsForACorrectionEvenWhenTheNumbersHaveDifferentDigits() {
         val once = SpeechEventTracker(waitForQueueFinal = { true }, strictQueue = { true })
         val corrected = other.copy(keyword = "B39")

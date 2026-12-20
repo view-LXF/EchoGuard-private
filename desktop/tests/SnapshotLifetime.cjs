@@ -83,6 +83,7 @@ async function run(){
   wall=61000;
   api.edit({id:'id',keyword:'A38',category:'QUEUE_NUMBER',expiresAtMs:120000,minutes:2});
   verify(Number(el('ttl').value)===1,'stale minutes in editor');
+  verify(!el('ttlHint').hidden && el('ttlHint').textContent.includes('按原计划'),'missing original deadline');
   let payload;
   const send=api.send;
   api.send=(type,data)=>{payload=[type,data];};
@@ -93,6 +94,7 @@ async function run(){
   api.edit({id:'id',keyword:'A38',category:'QUEUE_NUMBER',expiresAtMs:120000,minutes:2});
   el('ttl').value='2'; el('ttl').oninput();
   el('taskForm').onsubmit({preventDefault(){}});
+  verify(el('ttlHint').textContent==='从保存时开始计时。','renewal still shows original deadline');
   verify(payload[1].keepDeadline===false && Number(payload[1].ttl)===2,'explicit time edit ignored');
   api.send=send;
   verify(api.taskTimeLabel('排号',120000)==='排号 · 1 分钟后结束','task countdown stale');

@@ -16,9 +16,32 @@ SPOKEN = {
 OUTCOMES = ('自动', '核对', '无')
 
 
+# Keep the assignment independent of the file being filled in. A participant
+# can edit the original template in place, including its header or row order.
+HEADER = ['序号', '播报编号', '监听目标', '回放顺序', 'A结果', 'B结果']
+PLANS = {
+    'android': (
+        ('M03', '349', 'AB'), ('M07', '67', 'BA'), ('M12', '349', 'BA'), ('M04', '67', 'AB'),
+        ('M08', '349', 'AB'), ('M09', '67', 'BA'), ('M11', '67', 'AB'), ('M10', '349', 'BA'),
+        ('M01', '67', 'BA'), ('M02', '349', 'AB'), ('M06', '349', 'BA'), ('M05', '67', 'AB'),
+        ('M11', 'D67', 'BA'), ('M08', 'H349', 'BA'), ('M05', 'A67', 'BA'), ('M01', 'H67', 'AB'),
+        ('M06', 'D349', 'AB'), ('M09', 'B67', 'AB'), ('M03', 'B349', 'BA'), ('M12', 'A349', 'AB'),
+    ),
+    'windows': (
+        ('W03', 'H15', 'BA'), ('W02', 'E47', 'AB'), ('W07', 'B205', 'BA'),
+        ('W08', 'E47', 'AB'), ('W09', 'B205', 'BA'), ('W05', 'H15', 'AB'),
+        ('W01', 'B205', 'AB'), ('W04', 'B205', 'BA'), ('W06', 'E47', 'AB'),
+    ),
+}
+
+
+
 def table(path):
     with path.open(encoding='utf-8-sig', newline='') as f:
-        return list(csv.reader(f))
+        try:
+            return list(csv.reader(f, strict=True))
+        except csv.Error as exc:
+            raise ValueError('CSV 格式错误，请检查引号和行尾') from exc
 
 
 def category(clip, target):
@@ -31,13 +54,15 @@ def category(clip, target):
 
 
 def score(platform, path):
-    expected = table(FORMS/(platform+'.csv'))
+    if platform not in PLANS:
+        raise ValueError('平台应为 android 或 windows')
+    expected = PLANS[platform]
     actual = table(path)
-    if len(actual) != len(expected) or actual[0] != expected[0]:
+    if len(actual) != len(expected) + 1 or actual[0] != HEADER:
         raise ValueError('请使用相应平台的完整原表，不要增删行列')
     groups = {}
-    for i, (plan, row) in enumerate(zip(expected[1:], actual[1:], strict=True), 1):
-        if len(row) != 6 or plan[:4] != row[:4]:
+    for i, (plan, row) in enumerate(zip(expected, actual[1:], strict=True), 1):
+        if len(row) != len(HEADER) or row[:4] != [str(i), *plan]:
             raise ValueError(f'第 {i} 项不符合原来的目标或顺序')
         _, clip, target, _, a, b = row
         if a not in OUTCOMES or b not in OUTCOMES:

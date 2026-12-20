@@ -50,6 +50,11 @@ class QueueConflictTest {
 
     @Test fun aCompletedServiceCorrectionWithdrawsOnlyTheSupersededCustomer() {
         for ((text, expected) in listOf(
+            "请A38号顾客改为B38号去窗口办理" to "B38",
+            "请A38号顾客改为B38号前往柜台" to "B38",
+            "请A38号顾客改为B38号窗口办理" to "A38",
+            "请A38号顾客取餐，更正为B38号顾客" to "B38",
+            "请A38号取餐，改为B38号顾客" to "B38",
             "请A38号顾客，改为B38号取餐" to "B38",
             "请38号顾客，改为A38号顾客，再改为B38号顾客" to "B38",
             "38号顾客改为A38顾客" to "A38",
@@ -60,6 +65,9 @@ class QueueConflictTest {
             assertEquals(text, listOf(expected), listOf("38", "A38", "B38").filter { direct(it, text) != null })
             assertEquals(text, MatchLevel.HIGH_CONFIDENCE, direct(expected, text))
         }
+        val changed = "请A38号顾客改为B39号去窗口办理"
+        assertNull(direct("A38", changed))
+        assertEquals(MatchLevel.HIGH_CONFIDENCE, direct("B39", changed))
         for (code in listOf("A38", "B38"))
             assertEquals(MatchLevel.HIGH_CONFIDENCE, direct(code, "请A38号顾客，另请B38号顾客"))
     }

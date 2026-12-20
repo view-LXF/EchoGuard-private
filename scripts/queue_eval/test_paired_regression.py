@@ -2,10 +2,21 @@
 from collections import Counter, defaultdict
 import unittest
 import counter_check as study
+import mixed_regression as mixed
 import paired_regression as pairs
 
 
 class PairPlan(unittest.TestCase):
+    def test_retry_control_rejects_identical_regressions_without_historical_runners(self):
+        case = ('roles', 's086_a753_pos_call_presto', 'A753')
+        reference = dict(result='REVIEW', path='queue_retry', retried=True)
+        mixed.verify_retry_control(*case, reference, reference)
+        for changed in (dict(result='MISS', path='none', retried=True),
+                        dict(reference, retried=False), dict(reference, path='dialect')):
+            for prior, live in [(changed, changed), (reference, changed), (changed, reference)]:
+                with self.assertRaisesRegex(ValueError, 'A753'):
+                    mixed.verify_retry_control(*case, prior, live)
+
     def test_crossed_targets_preserve_every_published_label(self):
         groups = Counter()
         counters = Counter()
