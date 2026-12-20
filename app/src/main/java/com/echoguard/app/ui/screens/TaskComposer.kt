@@ -118,6 +118,7 @@ internal fun TaskComposer(
     inline: Boolean = false,
     focusOnOpen: Boolean = false,
     onRequestStart: () -> Unit,
+    onDurationEdited: () -> Unit = {},
     onSaveAndContinue: ((String, TaskCategory, Int?) -> Unit)? = null,
     onSave: (String, TaskCategory, Int?) -> Unit
 ) {
@@ -269,6 +270,7 @@ internal fun TaskComposer(
                                         onClick = {
                                             if (more) showMenu = true
                                             else {
+                                                onDurationEdited()
                                                 minutes = preset.toString()
                                                 customTime = false
                                             }
@@ -292,6 +294,7 @@ internal fun TaskComposer(
                                     if (more) DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                                         (listOf(15, 30, 60, 120, 180) - presets.toSet()).forEach { value ->
                                             DropdownMenuItem(text = { Text("$value 分钟") }, onClick = {
+                                                onDurationEdited()
                                                 minutes = value.toString()
                                                 customTime = false
                                                 showMenu = false
@@ -309,7 +312,11 @@ internal fun TaskComposer(
                 }
             }
             if (customTime) OutlinedTextField(
-                value = minutes, onValueChange = { minutes = it.filter(Char::isDigit).take(4) },
+                value = minutes, onValueChange = {
+                    val next = it.filter(Char::isDigit).take(4)
+                    if (next != minutes) onDurationEdited()
+                    minutes = next
+                },
                 label = { Text("分钟数（1–1440）") }, isError = ttl == null, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }), modifier = Modifier.fillMaxWidth(),

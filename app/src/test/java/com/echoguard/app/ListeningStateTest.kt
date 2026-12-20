@@ -6,9 +6,13 @@ import com.echoguard.app.core.domain.TaskCategory
 import com.echoguard.app.core.domain.WatchTask
 import com.echoguard.app.state.EchoGuardRepository.ScenarioControlState
 import com.echoguard.app.state.EchoGuardRepository.UiState
+import com.echoguard.app.service.shouldCloseOverlay
+import com.echoguard.app.state.currentCapsule
+import com.echoguard.app.state.dismissCapsuleIfCurrent
 import com.echoguard.app.state.activeSpeechTargets
 import com.echoguard.app.state.addOrRenewTask
 import com.echoguard.app.state.needsMaintenance
+import com.echoguard.app.state.selectedForRemoval
 import com.echoguard.app.state.restoredTasks
 import com.echoguard.app.core.domain.HotwordSemanticParser.quickCategory
 import com.echoguard.app.ui.screens.formatDeadline
@@ -23,7 +27,33 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ListeningStateTest {
+    @Test fun closingAnOldCapsuleNeverClosesTheLatestOne() {
+        val event = AlertEvent("B", "B39", null, "B39", "", .98f, MatchLevel.HIGH_CONFIDENCE, timestampMs = 90_000L)
+        val state = UiState(activeCapsuleEvent = event, capsuleStartedElapsedMs = 1000L)
+        assertEquals(state, state.dismissCapsuleIfCurrent("A"))
+        assertEquals(null, state.dismissCapsuleIfCurrent("B").activeCapsuleEvent)
+        assertEquals(event, state.currentCapsule(12_999L))
+        assertEquals(null, state.currentCapsule(13_000L))
+        assertEquals(null, state.currentCapsule(999L))
+    }
+
+    @Test fun cancellingAQueuedOverlayAlsoRemovesItsSupersededPredecessor() {
+        assertEquals(true, shouldCloseOverlay("A", null, "B"))
+        assertEquals(false, shouldCloseOverlay("B", "B", "A"))
+        assertEquals(true, shouldCloseOverlay("B", "B", "B"))
+        assertEquals(true, shouldCloseOverlay("B", null, null))
+    }
+
     private val number = WatchTask("n", "A38", TaskCategory.QUEUE_NUMBER, expiresAtMs = 2000)
+    @Test fun undoOnlyUsesTasksActuallyRemovedByThisClick() {
+        val other = number.copy(id = "last", keyword = "B24", expiresAtMs = null)
+        val requested = listOf(number, other)
+        assertEquals(listOf(other), selectedForRemoval(listOf(other), requested, 0L))
+        assertEquals(listOf(other), selectedForRemoval(listOf(number.copy(), other), requested, 0L))
+        assertEquals(listOf(other), selectedForRemoval(listOf(number, other), requested, 2000L))
+        assertEquals(emptyList<WatchTask>(), selectedForRemoval(listOf(number.copy(keyword = "C25")), requested, 0L))
+    }
+
     private val name = WatchTask("p", "小明", TaskCategory.PERSONAL_NAME, expiresAtMs = null)
 
     @Test fun captureIdentitiesFollowNamesStationsCustomWordsAndEnabledCategories() {

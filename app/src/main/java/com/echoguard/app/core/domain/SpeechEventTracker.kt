@@ -11,6 +11,7 @@ class SpeechEventTracker(
     private val tailSilenceMs: Long = 550,
     private val maxWaitMs: Long = 2600,
     private val cooldownMs: Long = 6000,
+    private val waitForQueueFinal: () -> Boolean = { false },
     private val strictQueue: () -> Boolean = { false }
 ) {
     data class Completed(
@@ -54,8 +55,13 @@ class SpeechEventTracker(
         for ((id, item) in pending) if (id in competingIds) item.waitForFinal = true
     }
 
-    private fun canFinishEarly(item: Pending) =
-        !strictQueue() || (!item.waitForFinal && QueueGuard.canWakeEarly(item.match))
+    private fun canFinishEarly(item: Pending): Boolean {
+        if (!strictQueue()) return true
+        // First-hit monitoring stops capture irreversibly. Even an apparently
+        // closed customer call can still be corrected to a different number.
+        if (waitForQueueFinal() && QueueGuard.key(item.match.task) != null) return false
+        return !item.waitForFinal && QueueGuard.canWakeEarly(item.match)
+    }
 
     /** An edited, paused or removed task can disappear without another match arriving. */
     @Synchronized

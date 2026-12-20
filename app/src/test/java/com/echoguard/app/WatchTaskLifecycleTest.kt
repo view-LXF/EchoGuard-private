@@ -14,6 +14,31 @@ import org.junit.Test
  */
 class WatchTaskLifecycleTest {
 
+    @Test fun aDraftOnlyRestartsTheClockAfterAnExplicitTimeEdit() {
+        val source = WatchTask("one", "A38", TaskCategory.QUEUE_NUMBER, expiresAtMs = 240_000L)
+        fun edit(time: Int?, keep: Boolean) = applyTaskEdit(listOf(source), source.id, "B24",
+            if (time == null) TaskCategory.PERSONAL_NAME else source.category,
+            time, nowMs = 180_001, keepDeadline = keep, expected = source).single()
+        assertEquals(240_000L, edit(4, true).expiresAtMs)
+        assertEquals(420_001L, edit(4, false).expiresAtMs)
+        assertEquals(null, edit(null, true).expiresAtMs)
+    }
+
+    @Test fun staleDraftCannotOverwriteAnEditButAcceptsPauseOrCalibration() {
+        val original = WatchTask("one", "A38", TaskCategory.QUEUE_NUMBER, expiresAtMs = 180_000L)
+        fun save(tasks: List<WatchTask>) = applyTaskEdit(tasks, original.id, "B24", original.category,
+            1, nowMs = 1000L, expected = original)
+        listOf(original.copy(keyword = "A39"), original.copy(category = TaskCategory.CUSTOM),
+            original.copy(expiresAtMs = 120_000L), original.copy(createdAtMs = original.createdAtMs + 1)
+        ).forEach { changed ->
+            val tasks = listOf(changed)
+            assertSame(tasks, save(tasks))
+        }
+        val paused = save(listOf(original.copy(isActive = false, manualReviewOnly = true))).single()
+        assertEquals("B24", paused.keyword)
+        assertFalse(paused.isActive)
+    }
+
     @Test fun mergingPausedTasksDoesNotStartListening() {
         val keep = WatchTask("keep", "D27", TaskCategory.QUEUE_NUMBER, 0L, null)
         for (sourceOn in listOf(false, true)) for (targetOn in listOf(false, true)) {

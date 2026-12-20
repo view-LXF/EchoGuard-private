@@ -14,6 +14,38 @@ class SpeechEventTrackerTest {
         tracker.offer(PinyinFuzzyMatcher.MatchEvaluation(task, .95f, level, "请${task.keyword}号取餐"), end)
     }
 
+    @Test fun firstHitWaitsForACorrectionEvenWhenTheNumbersHaveDifferentDigits() {
+        val once = SpeechEventTracker(waitForQueueFinal = { true }, strictQueue = { true })
+        val corrected = other.copy(keyword = "B39")
+        once.reconcileTasks(listOf(original, corrected))
+        val partial = "请A38号顾客"
+        once.noteVoiceActivity(16_000, true)
+        once.offer(requireNotNull(QueueNumberMatcher.match(partial, original)), 16_000)
+        assertTrue(once.pollInstantWake(16_000).isEmpty())
+        assertTrue(once.advance(24_800, false).isEmpty())
+        assertTrue(once.advance(58_000, false).isEmpty())
+        val finalText = "请A38号顾客改为B39号取餐"
+        once.reconcilePrimaryText(finalText, true)
+        once.offer(requireNotNull(QueueNumberMatcher.match(finalText, corrected)), 59_000)
+        val event = once.advance(59_000, true, true).single().match
+        assertSame(corrected, event.task)
+        assertEquals(MatchLevel.HIGH_CONFIDENCE, event.level)
+        assertEquals(setOf(corrected.id), once.takeUtteranceNotificationTaskIds())
+    }
+
+    @Test fun cooldownUsesTheTriggerBeforeTheBoundaryEvenIfFinalComesAfterIt() {
+        for (wake in listOf(false, true)) {
+            val stream = SpeechEventTracker()
+            assertTrue(stream.claimSupplementary(original, 16_000))
+            stream.offer(requireNotNull(QueueNumberMatcher.match("请A38号顾客", original)), 111_999)
+            if (wake) assertSame(original, stream.pollInstantWake(111_999).single().task)
+            stream.reconcilePrimaryText("请38号顾客", true)
+            assertTrue(stream.advance(112_001, false, true).isEmpty())
+            assertEquals(if (wake) setOf(original.id) else emptySet<String>(), stream.takeUtteranceNotificationTaskIds())
+            assertTrue(stream.claimSupplementary(original, 112_002))
+        }
+    }
+
     @Test fun aDowngradedFinalCannotRepeatASupplementaryReview() {
         assertTrue(tracker.claimSupplementary(original, 16_000))
         offer(original, 20_000)

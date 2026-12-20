@@ -75,6 +75,11 @@ data class WatchTask(
     }
 }
 
+/** Only the fields owned by the editor can make a draft stale. */
+internal fun WatchTask.matchesDraft(source: WatchTask): Boolean =
+    id == source.id && keyword == source.keyword && category == source.category &&
+        createdAtMs == source.createdAtMs && expiresAtMs == source.expiresAtMs
+
 /**
  * 原地编辑监听词纯函数：保留列表顺序与既有启用开关；
  * 仅修改类别或倒计时时保留历史误报校准阈值；若修改为列表中已存在词条则自动合并去重。
@@ -85,14 +90,21 @@ fun applyTaskEdit(
     newKeyword: String,
     newCategory: TaskCategory,
     ttlMinutes: Int?,
-    nowMs: Long = System.currentTimeMillis()
+    nowMs: Long = System.currentTimeMillis(),
+    keepDeadline: Boolean = false,
+    expected: WatchTask? = null
 ): List<WatchTask> {
     val cleaned = newKeyword.trim()
     if (cleaned.isEmpty()) return tasks
     // 编辑期间原任务可能已结束或到期，先核对原任务再合并同名项。
     val live = tasks.filterNot { it.isExpired(nowMs) }
     val source = live.firstOrNull { it.id == taskId } ?: return tasks
-    val newExpiresAt = ttlMinutes?.let { nowMs + it * 60_000L }
+    if (expected != null && !source.matchesDraft(expected)) return tasks
+    val newExpiresAt = when {
+        ttlMinutes == null -> null
+        keepDeadline && source.expiresAtMs != null -> source.expiresAtMs
+        else -> nowMs + ttlMinutes * 60_000L
+    }
 
     val duplicate = live.firstOrNull { it.id != taskId && it.keyword.equals(cleaned, ignoreCase = true) }
     if (duplicate != null) {
