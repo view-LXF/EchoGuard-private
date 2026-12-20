@@ -103,6 +103,11 @@ namespace EchoGuardDesktop
             return this;
         }
 
+        internal bool ContainsEnd(long end, long written)
+        {
+            return end > start && end <= written && written - end < CircularAudioBuffer.CapacitySamples;
+        }
+
         internal short[] Read(CircularAudioBuffer audio, long from, long end)
         {
             long first = Math.Max(start, from);

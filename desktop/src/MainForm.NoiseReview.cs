@@ -109,6 +109,7 @@ namespace EchoGuardDesktop
             return !_closing && _isMonitoring && req.Window == _speechWindow &&
                 req.Session == Interlocked.Read(ref _session) &&
                 req.Generation == Interlocked.Read(ref _noiseReviewGeneration) &&
+                req.Window.ContainsEnd(req.EndSample, _audioBuffer.SamplePosition) &&
                 MonotonicMs() - req.QueuedAt <= 12000;
         }
 
@@ -119,6 +120,19 @@ namespace EchoGuardDesktop
             lock (_tasks) {
                 return IsReviewStillRelevant(req) &&
                     _speechWindow.ClaimReview(req.Window, _tasks, task, NowMs(), _tracker, req.EndSample);
+            }
+        }
+
+        bool TryBeginNoiseReview(SupplementaryRequest req, long now)
+        {
+            // Use the same lock as task edits. A stale request cannot put the
+            // new speech window back on cooldown after ChangeTasks has reset it.
+            lock (_tasks) {
+                if (!_noiseReviewEnabled || !IsReviewStillRelevant(req) ||
+                    now - Interlocked.Read(ref _lastNoiseReviewMs) < 8000 ||
+                    Interlocked.CompareExchange(ref _noiseReviewBusy, 1, 0) != 0) return false;
+                Interlocked.Exchange(ref _lastNoiseReviewMs, now);
+                return true;
             }
         }
 
@@ -158,7 +172,7 @@ namespace EchoGuardDesktop
                         {
                             if (_dialectReviewEnabled && ClaimCurrentReview(req, match.Task))
                             {
-                                DispatchAlert(match, clip, LiveSource, "方言辅助识别，仅供核对");
+                                if (!DispatchAlert(match, clip, LiveSource, "方言辅助识别，仅供核对")) return;
                                 Interlocked.Increment(ref _dialectMatches);
                                 PushFullState(false);
                             }
@@ -185,9 +199,8 @@ namespace EchoGuardDesktop
             if (req.UseNoise && needNoise && _noiseReviewEnabled && IsReviewStillRelevant(req))
             {
                 long now = MonotonicMs();
-                if (now - Interlocked.Read(ref _lastNoiseReviewMs) >= 8000 && Interlocked.CompareExchange(ref _noiseReviewBusy, 1, 0) == 0)
+                if (TryBeginNoiseReview(req, now))
                 {
-                    Interlocked.Exchange(ref _lastNoiseReviewMs, now);
                     Interlocked.Increment(ref _noiseReviewAttempts);
                     Ui(delegate { PushFullState(false); });
                     try
@@ -201,7 +214,7 @@ namespace EchoGuardDesktop
                             {
                                 if (_noiseReviewEnabled && ClaimCurrentReview(req, match.Task))
                                 {
-                                    DispatchAlert(match, clip, LiveSource, review.Path == "consensus" ? "候选结果复核，仅供核对" : "降噪复核，仅供核对");
+                                    if (!DispatchAlert(match, clip, LiveSource, review.Path == "consensus" ? "候选结果复核，仅供核对" : "降噪复核，仅供核对")) return;
                                     Interlocked.Increment(ref _noiseReviewMatches);
                                     PushFullState(false);
                                 }

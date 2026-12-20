@@ -51,9 +51,16 @@ class CircularAudioBuffer(
         inputGeneration++
     }
 
+    // End samples are exclusive. The instant the last sample of a frame is
+    // overwritten it must no longer authorize captions, a wake or a stop.
+    @Synchronized
+    internal fun containsSpeechEnd(end: Long, generation: Long): Boolean =
+        generation == inputGeneration && end > speechStart && end <= totalWrittenSamples &&
+            totalWrittenSamples - end < capacitySamples
+
     @Synchronized
     internal fun readSpeechRange(start: Long, end: Long, generation: Long): ShortArray {
-        if (generation != inputGeneration) return ShortArray(0)
+        if (!containsSpeechEnd(end, generation)) return ShortArray(0)
         return readRange(maxOf(start, speechStart), end)
     }
 

@@ -29,8 +29,17 @@ internal object QueueDelivery {
     internal fun assess(candidate: MatchEvaluation, requireEvidence: Boolean,
         protectBare: Boolean = true): MatchEvaluation? {
         val match = QueueGuard.primary(candidate) ?: return null
-        val code = QueueNumberMatcher.ticketCode(match.task) ?: return match
-        val bare = protectBare && code.all(Char::isDigit)
+        val code = QueueGuard.key(match.task)
+        if (code == null) {
+            // A flight or other compound identifier need not end in a customer
+            // role. Only explicit withdrawal or a counter can cancel its match.
+            if (!protectBare) return match
+            val exact = mentions(match.matchedSnippet, match.task)
+            return match.takeUnless { exact.isNotEmpty() && exact.all {
+                it.withdrawn || it.hasPlaceSuffix || it.repeatedPlaceMarker || it.isContextualNonIdentifier(match.task)
+            } }
+        }
+        val bare = protectBare && code.first().isDigit()
         val found = mentions(match.matchedSnippet, match.task)
         val calls = found.filterNot {
             (protectBare && it.withdrawn) || it.hasPlaceSuffix || it.repeatedPlaceMarker ||

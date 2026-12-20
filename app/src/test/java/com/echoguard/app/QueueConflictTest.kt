@@ -48,6 +48,18 @@ class QueueConflictTest {
         assertEquals(1, tracker.advance(25000, false, true).size)
     }
 
+    @Test fun anExplicitFlightNumberDoesNotRequireACustomerSuffix() {
+        for (text in listOf("乘坐爱慕油五一零一次航班的旅客请登机", "乘坐MU5101次航班的旅客请登机",
+            "乘坐CA1234次航班的旅客请登机")) {
+            val target = if ("CA" in text) "CA1234" else "MU5101"
+            val observation = QueueObservation(text, "", "", "", emptyList(), emptyList(), "", "")
+            for (live in listOf(false, true)) {
+                assertEquals(text, QueueVerdict(QueueDecision.AUTO, "main", false),
+                    QueueComparison.decide(observation, target, strict = true, protectBare = live))
+            }
+        }
+    }
+
     @Test fun shortAndCompoundTicketsObeyFinalCorrectionsAndNeverNameAWindow() {
         for (code in listOf("A1", "AB38", "38A")) {
             val old = "请${code}号顾客，改为B39号取餐"

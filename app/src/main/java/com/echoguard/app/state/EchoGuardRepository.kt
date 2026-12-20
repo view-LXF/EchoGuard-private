@@ -281,7 +281,7 @@ class EchoGuardRepository(context: Context) {
         val generation: Long = 0L)
     private var lastSpeechGeneration = -1L
     private fun CapturedFrame.isCurrentSpeech() =
-        session == captureSession && generation == audioBuffer.inputGeneration
+        session == captureSession && audioBuffer.containsSpeechEnd(endSample, generation)
 
     private val environmentRequests = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var waveformVisible = false
@@ -767,6 +767,7 @@ class EchoGuardRepository(context: Context) {
         if (!frame.isCurrentSpeech()) return
         completed.forEach { event ->
             val clip = audioBuffer.readSpeechRange(event.startSample, event.endSample, frame.generation)
+            if (clip.isEmpty()) return@forEach
             dispatchSpeechMatchEvent(event.match.task, event.match.matchedSnippet, event.match.confidence,
                 event.match.level, DataProvenance.REAL_DEVICE_SENSOR, clip, expectedCaptureSession = frame.session,
                 expectedInputGeneration = frame.generation)

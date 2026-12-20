@@ -33,6 +33,14 @@ namespace EchoGuardDesktop
                         String.Join(",", parsed.ConvertAll(c => c.Keyword).ToArray()));
                 }
             });
+            Test("flight announcements keep their role without a customer suffix", delegate {
+                foreach (var code in new[]{"MU5101","CA1234"}) {
+                    var task = new WatchTask { Id=code, Keyword=code, Category=TaskCategory.QUEUE_NUMBER };
+                    var text = "乘坐" + code + "次航班的旅客请登机";
+                    var hit = QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(text,task));
+                    Check(hit != null && hit.Level == MatchLevel.HIGH_CONFIDENCE, code);
+                }
+            });
             Test("short and compound queue identifiers also obey corrections and destinations", delegate {
                 var other = new WatchTask { Id="next", Keyword="B39", Category=TaskCategory.QUEUE_NUMBER };
                 foreach (string code in new[]{"A1","AB38","38A"}) {
@@ -116,6 +124,14 @@ namespace EchoGuardDesktop
                 foreach (string code in new[]{"A38","A-38","a 38号","A038","38","B38"})
                     DesktopTasks.Save(tasks,"",code,TaskCategory.QUEUE_NUMBER,5,1000);
                 Check(tasks.Count == 4,"task count " + tasks.Count);
+            });
+            Test("late callbacks may not outlive the last sample in their speech window", delegate {
+                var window = new SpeechWindow(new List<WatchTask>{Target}, 1, 10);
+                Check(!window.ContainsEnd(10, 11), "before edit");
+                Check(!window.ContainsEnd(12, 11), "future frame");
+                Check(window.ContainsEnd(11, 11), "new frame");
+                Check(window.ContainsEnd(11, 10 + CircularAudioBuffer.CapacitySamples), "last sample still live");
+                Check(!window.ContainsEnd(11, 11 + CircularAudioBuffer.CapacitySamples), "last sample overwritten");
             });
             Test("an edit fences the first frame, pre-roll and queued recognition while preserving manual history", delegate {
                 var audio = new CircularAudioBuffer();

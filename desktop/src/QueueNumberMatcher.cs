@@ -419,14 +419,24 @@ namespace EchoGuardDesktop
             string prefix = t.Groups[1].Value.ToUpperInvariant();
             string suffix = t.Groups[3].Value.ToUpperInvariant();
             bool bare = prefix.Length == 0 && suffix.Length == 0;
-            bool found = false;
+            bool requireCustomer = StrictQueueTarget(task) != null;
+            bool found = false, withdrawnOrPlace = false;
             foreach (Number n in Extract(match.MatchedSnippet ?? "")) {
+                if (!requireCustomer) {
+                    // Flights do not need a customer role. Explicitly cancelled
+                    // codes and counter labels still cannot justify a call.
+                    if (n.Prefix != prefix || n.Suffix != suffix || n.Digits != t.Groups[2].Value) continue;
+                    if (!n.Withdrawn && !n.IsQueuePlace && !n.IsContextualNonIdentifier(task)) return match;
+                    withdrawnOrPlace = true;
+                    continue;
+                }
                 if (n.HasUnparsedEnding || n.IsContextualNonIdentifier(task) || n.Prefix != prefix || n.Suffix != suffix ||
                     n.Digits != t.Groups[2].Value) continue;
                 if (n.Withdrawn || (bare && !n.DirectLead && !n.OrdinalLead)) continue;
                 if (n.HasCallEvidence && !n.IsDirectedFragment && (!bare || n.DirectLead)) return match;
                 found = true;
             }
+            if (!requireCustomer) return withdrawnOrPlace ? null : match;
             if (!found) return null;
             float score = Math.Min(match.Confidence, Math.Min(.80f, task.HighThreshold - .01f));
             if (score < task.FuzzyThreshold) return null;

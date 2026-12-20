@@ -38,7 +38,8 @@ namespace EchoGuardDesktop
         bool Current(CaptureFrame frame)
         {
             return !_closing && _isMonitoring && frame.Window == _speechWindow &&
-                frame.Session == Interlocked.Read(ref _session);
+                frame.Session == Interlocked.Read(ref _session) &&
+                frame.Window.ContainsEnd(frame.End, _audioBuffer.SamplePosition);
         }
 
         void SetPartial(CaptureFrame frame, string text)
@@ -152,7 +153,7 @@ namespace EchoGuardDesktop
                     foreach(var completed in completions) {
                         var result=completed; var clip=frame.Window.Read(_audioBuffer,result.StartSample,result.EndSample);
                         float preGain=0f; short[] preEnhanced=clip.Length>0?SpectralVoiceEnhancer.Enhance(clip,out preGain):new short[0];
-                        Ui(delegate{if(Current(frame))DispatchAlert(result.Match,clip,LiveSource,"",preEnhanced,preGain);else{Array.Clear(clip,0,clip.Length);Array.Clear(preEnhanced,0,preEnhanced.Length);}});
+                        Ui(delegate{if(Current(frame) && frame.Window.ContainsEnd(result.EndSample, _audioBuffer.SamplePosition))DispatchAlert(result.Match,clip,LiveSource,"",preEnhanced,preGain);else{Array.Clear(clip,0,clip.Length);Array.Clear(preEnhanced,0,preEnhanced.Length);}});
                     }
                     if(final){
                         var notified=_tracker.TakeUtteranceNotificationTaskIds();
@@ -242,16 +243,19 @@ namespace EchoGuardDesktop
                     string line=name+"：实际识别「"+(recognized.Length==0?"无文本输出":recognized)+"」，提醒 "+count+" 次";
                     Console.WriteLine(line); AppendLog(line);
                     string subtitle=recognized;
-                    if(subtitle.Length>0)Ui(delegate{AddSubtitle(subtitle,"内置音频");PushFullState(false);});
+                    if(subtitle.Length>0)Ui(delegate{
+                        if(demoGeneration!=Interlocked.Read(ref _demoGeneration))return;
+                        AddSubtitle(subtitle,"内置音频");PushFullState(false);
+                    });
                     ring.Clear();
                 }
             }
         }
-        void DispatchAlert(PinyinFuzzyMatcher.MatchResult match,short[] raw,string provenance,string processing="",short[] preEnhanced=null,float preGain=0f)
+        bool DispatchAlert(PinyinFuzzyMatcher.MatchResult match,short[] raw,string provenance,string processing="",short[] preEnhanced=null,float preGain=0f)
         {
             if(provenance==LiveSource) lock(_tasks) {
                 var current=DesktopTasks.FindActive(_tasks,match.Task.Id,match.Task.Keyword,NowMs(),match.Task.Category);
-                if(current==null){Array.Clear(raw,0,raw.Length);if(preEnhanced!=null)Array.Clear(preEnhanced,0,preEnhanced.Length);return;}
+                if(current==null){Array.Clear(raw,0,raw.Length);if(preEnhanced!=null)Array.Clear(preEnhanced,0,preEnhanced.Length);return false;}
                 if(current.ManualReviewOnly)match=new PinyinFuzzyMatcher.MatchResult{Task=match.Task,MatchedSnippet=match.MatchedSnippet,Confidence=Math.Min(.89f,match.Confidence),Level=MatchLevel.FUZZY_SUSPECT};
             }
             float noiseChange = preEnhanced!=null ? preGain : 0f;
@@ -280,6 +284,7 @@ namespace EchoGuardDesktop
                 try { PlayPcm(loud,true,0f,alert); }
                 finally { Array.Clear(loud,0,loud.Length); }
             }
+            return true;
         }
         readonly ReplayRequests _pendingReplay = new ReplayRequests();
         void CancelInstantWake() {
