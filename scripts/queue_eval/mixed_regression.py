@@ -51,6 +51,8 @@ def compare_versions(folder, group, assignments, current, history):
 
 def compare_matrix():
     folder = os.environ.get('QUEUE_COMPARISONS')
+    if os.environ.get('GITHUB_ACTIONS') == 'true':
+        check(folder, 'CI needs both independently compiled historical classpaths')
     history = {'8000abe': [], 'ffaf396': []}
     baseline = verify_matrix()
     pairs = []
@@ -103,6 +105,16 @@ def compare_matrix():
             rows = history[name]
             print('Historical matrix', name, len(rows), fingerprint(rows))
             check(len(rows) == 1460 and fingerprint(rows) == expected, 'Could not reproduce ' + name)
+        changes = []
+        for old, rejected in zip(history['8000abe'], history['ffaf396'], strict=True):
+            if old == rejected:
+                continue
+            check(dict(old, audio=dict(old['audio'], retried=True)) == rejected and
+                  old['audio']['result'] == 'MISS' and old['audio']['retried'] is False,
+                  'Historical change outside retry flag: ' + old['id'])
+            changes.append((old['id'], old['target'], old['audio']['path']))
+        check(sorted(changes) == [('v1_32_A', '32', 'incomplete'), ('v1_356_A', '356', 'incomplete'),
+                                  ('v1_356_H', '356', 'none')], 'Changed historical retry samples')
     check(digest == ACCEPTED,
           'Mixed comparison differs from 8000abe. Inspect per-target decisions before accepting any change.')
 
@@ -119,6 +131,11 @@ def compare_other_studies():
         for version in versions.values():
             check(version.stdout.readline().strip().split('\t') == vocab, 'Historical vocabulary changed')
         unexpected = []
+        identifiers = []
+        historical_changes = []
+        # Freeze the actual 8000abe membership and labels, including negative trials.
+        sizes = {'legacy': (77, 36), 'extra': (24, 32), 'holdout': (108, 216),
+                 'restaurant': (96, 576), 'roles': (192, 384)}
         total = 0
         lost, worsened, downgraded = [], [], []
         for name, (source, scored) in delivery.STUDIES.items():
@@ -126,7 +143,11 @@ def compare_other_studies():
             check(data['vocabulary'] == vocab, 'Different vocabulary')
             obs = indexed(data['rows'])
             counts = Counter()
-            for trial in read(delivery.DATA/(scored+'.json'))['rows']:
+            trials = read(delivery.DATA/(scored+'.json'))['rows']
+            positive = sum(t['positive'] for t in trials)
+            check((positive, len(trials) - positive) == sizes[name], 'Unexpected class counts: ' + name)
+            for trial in trials:
+                identifiers.append((name, trial['id'], trial['target'], trial['positive']))
                 target = trial['target']
                 raw = obs[trial['id']]
                 prior = evaluate(proc, raw, target, current=True)['guard']
@@ -136,6 +157,8 @@ def compare_other_studies():
                     if accepted != rejected or result != accepted:
                         print('Other three-way', name, trial['id'], target,
                               '8000abe', accepted, 'ffaf396', rejected, 'live', result)
+                    if accepted != rejected:
+                        historical_changes.append((name, trial['id'], target, accepted, rejected))
                     if result != accepted:
                         unexpected.append((name, trial['id'], target, accepted, result))
                 label = 'pos' if trial['positive'] else 'neg'
@@ -160,6 +183,14 @@ def compare_other_studies():
                 total += 1
             print('Other suite', name, sorted(counts.items()))
         print('Other studies: lost', lost, 'worsened negatives', worsened, 'downgrades', downgraded)
+        check(len(set(identifiers)) == 1741 and
+              fingerprint(identifiers) == '5ab54c851e6e35fccc29ded91cab06abba24de5dea597e55dd610a626a2138b0',
+              'Changed external targets, order or labels')
+        if versions:
+            check(historical_changes == [('roles', 's086_a753_pos_call_presto', 'A753',
+                                          dict(result='REVIEW', path='queue_retry', retried=True),
+                                          dict(result='MISS', path='none', retried=True))],
+                  f'Unexpected ffaf396 regression: {historical_changes!r}')
         check(not unexpected, f'Changed external decisions: {unexpected!r}')
         check(not lost and not worsened, 'Delivery regression outside the mixed-prefix study')
         check(sorted(downgraded) == ['ho_k_9207', 'v1_13_positive_pcafe'], 'Changed downgrade set')

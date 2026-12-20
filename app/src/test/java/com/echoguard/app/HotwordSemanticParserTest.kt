@@ -90,6 +90,10 @@ class HotwordSemanticParserTest {
         assertTrue(keywords("窗口号码：３８\n取餐号：Ａ０３８\n窗口号码：Ａ０３８\n取餐号：Ｂ３２") == listOf("A038", "B32"))
         assertTrue(keywords("柜台号码：38\n取餐号：38") == listOf("38"))
         assertTrue(keywords("柜台号码：38").isEmpty())
+        for (text in listOf("取餐号：38号 柜台号码：12", "取餐号：38号 窗口：2",
+            "取餐号：38号 窗口 12", "取餐号：38号 窗口号码：Ａ３８")) {
+            assertTrue(text, keywords(text) == listOf("38"))
+        }
     }
 
     @Test fun customerLabelSurvivesNearbyCountersAndReversedColumns() {

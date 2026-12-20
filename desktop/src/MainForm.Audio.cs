@@ -283,7 +283,7 @@ namespace EchoGuardDesktop
         }
         void ReplayEvent(string id,bool enhanced) {
             var alert=_events.Find(x=>x.Id==id);
-            PruneAlertAudio(MonotonicMs(), NowMs());
+            if(PruneAlertAudio(MonotonicMs(), NowMs())) PushFullState(false);
             if(alert==null || !alert.AudioFresh(MonotonicMs())){ShowError("这条提醒的音频已过期");return;}
             var copy = enhanced ? ApplyPlaybackAgc(alert.EnhancedPcm) : (short[])alert.RawPcm.Clone();
             try { PlayPcm(copy,true,0,alert); }
@@ -308,7 +308,7 @@ namespace EchoGuardDesktop
             _audioTimeout.Interval=(int)Math.Min(20000L,(long)pcm.Length*1000L/16000L+2500L);_audioTimeout.Start();
             string payload=Convert.ToBase64String(EncodeWav(pcm));
             long now=MonotonicMs();
-            if(clip!=null && !clip.AudioFresh(now)){StopAudio();PruneAlertAudio(now,NowMs());return;}
+            if(clip!=null && !clip.AudioFresh(now)){StopAudio();PushFullState(false);return;}
             PostJson(new{type="PLAY_AUDIO",id=_playbackId,wavB64=payload,duck=duck,pan=pan,serverMonoMs=now,
                 expiresMonoMs=clip==null?(long?)null:clip.CreatedMonoMs+AlertEvent.AudioLifetimeMs});
             PushFullState(false);

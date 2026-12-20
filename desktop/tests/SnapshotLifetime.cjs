@@ -17,6 +17,8 @@ const card = {
   querySelector(key) {return {'.ttl-text':text, '.play-tag':tag, '.ttl-fill':fill}[key];},
   querySelectorAll(key) {assert.equal(key, '[data-replay]'); return buttons;}
 };
+// Compile the complete page script before exercising the selected functions.
+new vm.Script(section('<script>', '</script>').slice('<script>'.length));
 const started = [], messages = [];
 const api = {
   token:0, toneGain:null, source:null, tel:{playingEventId:'current'},

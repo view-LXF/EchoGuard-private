@@ -59,6 +59,11 @@ namespace EchoGuardDesktop
                 tickets = HotwordSemanticParser.Parse("柜台号码：38\n取餐号：38");
                 Check(tickets.Count == 1 && tickets[0].Keyword == "38", "independent customer was lost");
                 Check(HotwordSemanticParser.Parse("柜台号码：38").Count == 0, "bare counter only");
+                foreach (var row in new[] { "取餐号：38号 柜台号码：12", "取餐号：38号 窗口：2",
+                    "取餐号：38号 窗口 12", "取餐号：38号 窗口号码：Ａ３８" }) {
+                    var parsed = HotwordSemanticParser.Parse(row);
+                    Check(parsed.Count == 1 && parsed[0].Keyword == "38", "two fields overlap " + row);
+                }
             });
             PinyinFuzzyMatcher.LoadPinyinDictionary(Path.Combine(root,"desktop","assets","pinyin_map.txt"));
             foreach(var line in File.ReadAllLines(Path.Combine(root,"shared","testdata","broadcast-changes.tsv"),Encoding.UTF8)) {

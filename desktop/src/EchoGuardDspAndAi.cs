@@ -1315,7 +1315,7 @@ namespace EchoGuardDesktop
         private static readonly Regex StandaloneQueue = new Regex(@"\b([A-HJ-NP-Z]\d{2,4})\b", RegexOptions.Compiled);
 
         private static readonly Regex TicketColumns = new Regex(@"(?m)^[ \t]*(取餐号|取茶号|办理号|排号|取件码|窗口|柜台)[ \t]+(取餐号|取茶号|办理号|排号|取件码|窗口|柜台)[ \t]*\n[ \t]*([A-Za-z]?[0-9]{1,5})[ \t]+([A-Za-z]?[0-9]{1,5})[ \t]*$");
-        private static readonly Regex ServiceCounter = new Regex(@"(?:窗口|柜台)(?:号码?)?[ \t]*(?:[:#][ \t]*(?:\n[ \t]*)?)?((?:[A-Za-z]{1,2}[- ]?)?[0-9]{1,5})(?![A-Za-z0-9])|(?<![A-Za-z0-9])((?:[A-Za-z]{1,2}[- ]?)?[0-9]{1,5})[ \t]*号[ \t]*(?:取餐|取件|服务)?(?:窗口|柜台)");
+        private static readonly Regex ServiceCounter = new Regex(@"(?:窗口|柜台)(?:号码?)?[ \t]*(?:[:#][ \t]*(?:\n[ \t]*)?)?((?:[A-Za-z]{1,2}[- ]?)?[0-9]{1,5})(?![A-Za-z0-9])|(?<![A-Za-z0-9])((?:[A-Za-z]{1,2}[- ]?)?[0-9]{1,5})[ \t]*号[ \t]*(?:取餐|取件|服务)?(?:窗口|柜台)(?!(?:号码?)?[ \t]*[:#A-Za-z0-9])");
 
         public static List<Candidate> Parse(string rawText)
         {
