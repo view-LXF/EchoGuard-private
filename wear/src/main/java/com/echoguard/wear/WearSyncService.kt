@@ -27,14 +27,17 @@ data class WearStatus(
         if (fields["type"] != "ALERT") return null
         val level = fields["level"].orEmpty()
         if (level !in listOf("HIGH_CONFIDENCE", "FUZZY_SUSPECT", "HAZARD_SIREN")) return null
-        val sentAt = fields["timestampMs"]?.toLongOrNull() ?: receivedAt
+        // Older peers omit the timestamp. An explicitly malformed value is never a fresh alert.
+        val sentAt = fields["timestampMs"]?.let { it.toLongOrNull() ?: return null } ?: receivedAt
+        val id = fields["id"].orEmpty().take(128)
+        if (id.isNotBlank() && id == eventId && elapsedMs < eventExpiresAtElapsedMs) return null
         // 乱序或过期的叫号不能替换屏幕上的新提醒，更不能先振动再清除。
         if (sentAt <= receivedAt - TIMEOUT_MS || (elapsedMs < eventExpiresAtElapsedMs && sentAt < eventTime)) return null
         // 只在收包时比较两端时钟。主端时钟略快也不能延长本机 15 秒的显示期限。
         val ageMs = (receivedAt - sentAt).coerceAtLeast(0L)
         return online.copy(title = fields["title"].orEmpty().take(200), transcript = fields["transcript"].orEmpty().take(2000),
             provenance = fields["provenance"].orEmpty(), level = level, eventTime = sentAt,
-            eventId = fields["id"].orEmpty().take(128), eventExpiresAtElapsedMs = elapsedMs + TIMEOUT_MS - ageMs)
+            eventId = id, eventExpiresAtElapsedMs = elapsedMs + TIMEOUT_MS - ageMs)
     }
 
     internal fun expire(elapsedMs: Long): WearStatus {

@@ -14,9 +14,10 @@ fun AlertEvent.currentTask(tasks: List<WatchTask>, nowMs: Long): WatchTask? {
 }
 
 /** Hazard alerts and explicit demonstrations have no watched task to revoke. */
-internal fun AlertEvent.hasLiveSource(tasks: List<WatchTask>, nowMs: Long): Boolean =
-    provenance != DataProvenance.REAL_DEVICE_SENSOR || level == MatchLevel.HAZARD_SIREN ||
-        currentTask(tasks, nowMs) != null
+internal fun AlertEvent.hasLiveSource(
+    tasks: List<WatchTask>, nowMs: Long, allows: (TaskCategory) -> Boolean = { true }
+): Boolean = provenance != DataProvenance.REAL_DEVICE_SENSOR || level == MatchLevel.HAZARD_SIREN ||
+    currentTask(tasks, nowMs)?.let { allows(it.category) } == true
 
 /** Re-evaluate the immutable task when asynchronous playback actually starts. */
 internal fun AlertEvent.mayDeliver(

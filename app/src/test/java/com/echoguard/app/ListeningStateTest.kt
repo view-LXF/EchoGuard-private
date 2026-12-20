@@ -6,6 +6,8 @@ import com.echoguard.app.core.domain.TaskCategory
 import com.echoguard.app.core.domain.WatchTask
 import com.echoguard.app.state.EchoGuardRepository.ScenarioControlState
 import com.echoguard.app.state.EchoGuardRepository.UiState
+import com.echoguard.app.state.activeSpeechTargets
+import com.echoguard.app.state.addOrRenewTask
 import com.echoguard.app.state.needsMaintenance
 import com.echoguard.app.state.restoredTasks
 import com.echoguard.app.core.domain.HotwordSemanticParser.quickCategory
@@ -23,6 +25,39 @@ import org.junit.Test
 class ListeningStateTest {
     private val number = WatchTask("n", "A38", TaskCategory.QUEUE_NUMBER, expiresAtMs = 2000)
     private val name = WatchTask("p", "小明", TaskCategory.PERSONAL_NAME, expiresAtMs = null)
+
+    @Test fun captureIdentitiesFollowNamesStationsCustomWordsAndEnabledCategories() {
+        val station = number.copy(id = "s", category = TaskCategory.STATION_GATE, keyword = "G7012")
+        val custom = name.copy(id = "c", category = TaskCategory.CUSTOM, keyword = "下车")
+        val all = listOf(number, name, station, custom)
+        val base = UiState(tasks = all)
+        fun targets(state: UiState) = state.activeSpeechTargets(1000L)
+        assertEquals(4, targets(base).size)
+        assertEquals(targets(base), targets(base.copy(tasks = all.reversed())))
+        assertEquals(targets(base), targets(base.copy(tasks = all.map { it.copy(expiresAtMs = 3000L) })))
+        assertEquals(targets(base), targets(base.copy(scenarioControl = ScenarioControlState(vadSensitivityDb = -40f))))
+        assertEquals(setOf("n", "s", "c"), targets(base.copy(
+            scenarioControl = ScenarioControlState(enablePersonalName = false))).map { it.id }.toSet())
+        assertEquals(setOf("p", "c"), targets(base.copy(
+            scenarioControl = ScenarioControlState(enableQueueAndStation = false))).map { it.id }.toSet())
+        assertEquals(setOf("p", "c"), base.activeSpeechTargets(2000L).map { it.id }.toSet())
+        for (source in all) {
+            for (newer in listOf(source.copy(keyword = "李四"), source.copy(id = "new"),
+                source.copy(isActive = false), source.copy(manualReviewOnly = true))) {
+                val edited = all.map { if (it == source) newer else it }
+                org.junit.Assert.assertNotEquals(targets(base), targets(base.copy(tasks = edited)))
+            }
+        }
+    }
+
+    @Test fun addingAtExpiryStartsWithANewIdentityAndNoPriorCalibration() {
+        val old = number.copy(manualReviewOnly = true, isActive = false)
+        val replacement = number.copy(id = "new", keyword = "a38", expiresAtMs = 5000L)
+        val both = listOf(name, old)
+        val renewal = addOrRenewTask(both, replacement, 1999L)
+        assertEquals(listOf(name, old.copy(isActive = true, expiresAtMs = 5000L)), renewal)
+        assertEquals(listOf(replacement, name), addOrRenewTask(both, replacement, 2000L))
+    }
 
     @Test fun hidesPausedAndExpiredTargets() {
         val targets = listeningTargets(listOf(number, name.copy(isActive = false)),

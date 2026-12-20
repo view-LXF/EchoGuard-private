@@ -9,6 +9,23 @@ import org.junit.Test
  * 15 秒内存级环形音频缓存（声音行车记录仪）单元测试。
  */
 class CircularAudioBufferTest {
+    @Test fun aNameChangeFencesQueuedFramesAndPreRollWithoutLosingCallRecall() {
+        val ring = CircularAudioBuffer(sampleRateHz = 4, capacitySeconds = 2)
+        val old = ring.inputGeneration
+        ring.writeCaptured(shortArrayOf(1, 2), old)
+        ring.startSpeechWindow(resetRecall = false)
+        assertEquals(null, ring.writeCaptured(shortArrayOf(3), old))
+        val next = ring.inputGeneration
+        ring.writeCaptured(shortArrayOf(4, 5), next)
+        assertArrayEquals(ShortArray(0), ring.readSpeechRange(0, 2, old))
+        assertArrayEquals(shortArrayOf(4, 5), ring.readSpeechRange(-4800, 4, next))
+        assertArrayEquals(shortArrayOf(1, 2, 4, 5), ring.readCallWindow(5000))
+        assertArrayEquals(shortArrayOf(1, 2, 4, 5), ring.readHazardClip(4))
+        ring.clear()
+        ring.writeCaptured(shortArrayOf(6), ring.inputGeneration)
+        assertArrayEquals(shortArrayOf(6), ring.readSpeechRange(0, 1, ring.inputGeneration))
+    }
+
     @Test fun lateReadCannotRefillAClearedBufferOrCrossARecallBoundary() {
         val ring = CircularAudioBuffer(sampleRateHz = 4, capacitySeconds = 2)
         val old = ring.inputGeneration

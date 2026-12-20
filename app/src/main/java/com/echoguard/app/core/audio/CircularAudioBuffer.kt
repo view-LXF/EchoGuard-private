@@ -30,6 +30,7 @@ class CircularAudioBuffer(
     @Volatile internal var inputGeneration: Long = 0L
         private set
     private var recallStart = 0L
+    private var speechStart = 0L
 
     // Snapshot before the blocking recorder read. A frame arriving after clear
     // or a queue change cannot put pre-change samples into the new recall window.
@@ -40,16 +41,20 @@ class CircularAudioBuffer(
         return totalWrittenSamples
     }
 
+    internal fun startRecallWindow() = startSpeechWindow(resetRecall = true)
+
+    // A name change must fence speech without discarding a valid manual queue lookup.
     @Synchronized
-    internal fun startRecallWindow() {
-        recallStart = totalWrittenSamples
+    internal fun startSpeechWindow(resetRecall: Boolean) {
+        speechStart = totalWrittenSamples
+        if (resetRecall) recallStart = speechStart
         inputGeneration++
     }
 
     @Synchronized
     internal fun readSpeechRange(start: Long, end: Long, generation: Long): ShortArray {
         if (generation != inputGeneration) return ShortArray(0)
-        return readRange(maxOf(start, recallStart), end)
+        return readRange(maxOf(start, speechStart), end)
     }
 
     @Synchronized
