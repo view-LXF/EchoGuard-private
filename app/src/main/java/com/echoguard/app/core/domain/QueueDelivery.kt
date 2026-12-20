@@ -21,19 +21,42 @@ internal object QueueDelivery {
     fun primary(candidate: MatchEvaluation): MatchEvaluation? = assess(candidate, requireEvidence = true)
 
     // Kept for replay of the 1f86a5f comparison. Live callers always require role evidence.
-    internal fun assess(candidate: MatchEvaluation, requireEvidence: Boolean): MatchEvaluation? {
+    internal fun assess(candidate: MatchEvaluation, requireEvidence: Boolean,
+        protectBare: Boolean = true): MatchEvaluation? {
         val match = QueueGuard.primary(candidate) ?: return null
-        if (QueueGuard.key(match.task) == null) return match
+        val code = QueueGuard.key(match.task) ?: return match
+        val bare = protectBare && code.first().isDigit()
         val found = mentions(match.matchedSnippet, match.task)
-        val calls = found.filterNot { it.hasPlaceSuffix || it.repeatedPlaceMarker || it.isContextualNonIdentifier(match.task) }
+        val calls = found.filterNot {
+            it.hasPlaceSuffix || it.repeatedPlaceMarker || it.isContextualNonIdentifier(match.task) ||
+                (bare && it.numericLead == QueueNumberMatcher.NumericLead.UNKNOWN)
+        }
         if (calls.isEmpty()) return null
         if (match.level != MatchLevel.HIGH_CONFIDENCE ||
             calls.any { it.isRightBoundaryClosed && !it.ambiguousCall &&
+                (!bare || it.numericLead == QueueNumberMatcher.NumericLead.DIRECT) &&
                 (!requireEvidence || it.hasCallEvidence) }) return match
         // A homophone, bare arrival or unexplained suffix may still merit a manual check.
         val score = minOf(match.confidence, .80f, match.task.highConfidenceThreshold - .01f)
         if (score < match.task.fuzzyAlertThreshold) return null
         return match.copy(confidence = score, level = MatchLevel.FUZZY_SUSPECT)
+    }
+
+    /** An explicit letter for the same suffix cannot be removed by a second decoder.
+     * A separate, complete call for the numeric ticket in the same text still counts. */
+    fun blocksBareReview(task: WatchTask, reviewed: String, vararg prior: String): Boolean {
+        val code = QueueGuard.key(task)?.takeIf { it.first().isDigit() } ?: return false
+        fun calls(text: String) = QueueNumberMatcher.extract(text).filter {
+            it.digits == code && !it.hasPlaceSuffix && !it.repeatedPlaceMarker && !it.isContextualNonIdentifier(task)
+        }
+        fun supported(n: QueueNumberMatcher.SpokenNumber) =
+            n.prefix.isEmpty() && n.suffix.isEmpty() && n.isRightBoundaryClosed &&
+                n.numericLead != QueueNumberMatcher.NumericLead.UNKNOWN
+        if (calls(reviewed).none(::supported)) return true
+        return prior.any { text ->
+            val found = calls(text)
+            found.any { it.prefix.isNotEmpty() || it.suffix.isNotEmpty() } && found.none(::supported)
+        }
     }
 
     /** Quiet mode has no reference subtitles. A conflicting primary also blocks both

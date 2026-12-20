@@ -56,6 +56,7 @@ object QueueGuard {
         val code = key(match.task) ?: return true
         return QueueNumberMatcher.extract(match.matchedSnippet).any {
             it.prefix + it.digits + it.suffix == code && it.hasCallAction &&
+                (code.first().isLetter() || it.numericLead == QueueNumberMatcher.NumericLead.DIRECT) &&
                 !it.hasPlaceSuffix && !it.isContextualNonIdentifier(match.task)
         }
     }

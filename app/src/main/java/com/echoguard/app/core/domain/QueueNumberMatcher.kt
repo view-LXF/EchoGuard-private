@@ -108,6 +108,24 @@ object QueueNumberMatcher {
             after.startsWith("领取") || after.startsWith("前往") || customerDestination.containsMatchIn(tail)
     }
 
+    // A noisy syllable immediately before the digits can be a lost ticket letter.
+    // The ordinal 第 also collides with spoken D. Neither can justify interrupting
+    // a listener who entered digits only. Keep the evidence local to this mention.
+    enum class NumericLead { DIRECT, ORDINAL, UNKNOWN }
+
+    private val directNumericLead = Regex(
+        """(?:请|轮到|叫到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|号码)(?:是|为)?)[，,、：:]*$"""
+    )
+
+    private fun numericLead(before: String): NumericLead {
+        val lead = before.filterNot(Char::isWhitespace)
+        return when {
+            lead.isEmpty() || directNumericLead.containsMatchIn(lead) -> NumericLead.DIRECT
+            lead.endsWith("第") -> NumericLead.ORDINAL
+            else -> NumericLead.UNKNOWN
+        }
+    }
+
     data class SpokenNumber(
         val prefix: String,
         val digits: String,
@@ -119,7 +137,8 @@ object QueueNumberMatcher {
         val hasCallAction: Boolean = false,
         val repeatedPlaceMarker: Boolean = false,
         val ambiguousCall: Boolean = false,
-        val hasCallEvidence: Boolean = false
+        val hasCallEvidence: Boolean = false,
+        val numericLead: NumericLead = NumericLead.UNKNOWN
     ) {
         fun isContextualNonIdentifier(task: WatchTask): Boolean =
             isCasualContext || (isDestinationContext && task.category != TaskCategory.STATION_GATE)
@@ -228,6 +247,7 @@ object QueueNumberMatcher {
                 hasPlaceSuffix = hasPlaceSuffix(tail, directed) || (directed && counter),
                 // Service names may still grow into a window even after the verb.
                 hasCallAction = action && !counter,
+                numericLead = if (prefix.isEmpty() && suffix.isEmpty()) numericLead(before) else NumericLead.UNKNOWN,
                 hasCallEvidence = closed && hasCallEvidence(before, prefix, tail, action),
                 repeatedPlaceMarker = repeatedMarker.containsMatchIn(tail) &&
                     hasPlaceSuffix(tail.replaceFirst(repeatedMarker, "号")),
