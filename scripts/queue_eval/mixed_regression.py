@@ -44,7 +44,8 @@ def compare_matrix():
         for arm in ('text', 'audio'):
             describe(kind, part, arm)
         if kind in ('turn', 'bare_to_bare'):
-            check(all(a == b for a, b in part), 'Changed true numeric call in ' + kind)
+            changed = [a['id'] for a, b in part if a != b]
+            check(not changed, 'Changed true numeric call in ' + kind + ': ' + ', '.join(changed))
         if kind == 'ordinal_to_bare':
             check(all(b['audio']['result'] != 'AUTO' and b['text']['result'] != 'AUTO' for _, b in part),
                   'Ambiguous ordinal woke the user')

@@ -42,6 +42,16 @@ class QueueDeliveryTest {
         assertEquals(QueueDecision.AUTO, QueueComparison.decide(views("请038号顾客取餐"), "038", true).decision)
     }
 
+    @Test fun directionAloneCannotCancelABareTurnButAWindowStillCan() {
+        val ticket = task("58")
+        val clear = "轮到五十八号顾客取餐"
+        assertFalse(QueueDelivery.blocksBareReview(ticket, clear, "闻到五十八好顾客聚餐"))
+        assertEquals(MatchLevel.FUZZY_SUSPECT, DialectReviewPolicy.choose("闻到五十八号顾客",
+            clear, listOf(ticket), 0, strictQueue = true)?.level)
+        assertTrue(QueueDelivery.blocksBareReview(ticket, clear, "请到58号取餐窗口"))
+        assertTrue(QueueDelivery.blocksBareReview(ticket, clear, "请到H58号窗口"))
+    }
+
     @Test fun locationAndUnusualLetterSpacingCannotBeReassignedToDigits() {
         val bare = "请38号顾客取餐"
         val ticket = task("38")

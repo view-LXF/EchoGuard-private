@@ -69,9 +69,11 @@ internal object QueueDelivery {
             }) return true
         return prior.any { text ->
             val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).replace(spacedLetter, "")
+            // A direction alone can be a misheard 轮到. Require an actual place
+            // marker or a competing identifier to veto a clear manual reading.
             val other = QueueNumberMatcher.extract(normalized).any {
                 it.digits == code && (it.prefix.isNotEmpty() || it.suffix.isNotEmpty() ||
-                    it.hasPlaceSuffix || it.isDestinationContext || it.repeatedPlaceMarker)
+                    it.hasPlaceSuffix || it.repeatedPlaceMarker)
             }
             other && calls(text).none(::supported)
         }
