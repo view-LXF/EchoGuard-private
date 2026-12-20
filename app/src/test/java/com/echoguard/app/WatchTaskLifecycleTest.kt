@@ -14,6 +14,29 @@ import org.junit.Test
  */
 class WatchTaskLifecycleTest {
 
+    @Test fun mergingPausedTasksDoesNotStartListening() {
+        val keep = WatchTask("keep", "D27", TaskCategory.QUEUE_NUMBER, 0L, null)
+        for (sourceOn in listOf(false, true)) for (targetOn in listOf(false, true)) {
+            val source = keep.copy(id = "from", keyword = "B24", isActive = sourceOn)
+            val target = keep.copy(id = "to", keyword = "A38", isActive = targetOn, manualReviewOnly = true)
+            val result = applyTaskEdit(listOf(keep, source, target), "from", "a38", keep.category, 30, 1000L)
+            assertSame(keep, result.first())
+            assertEquals(listOf("keep", "to"), result.map { it.id })
+            assertEquals(sourceOn || targetOn, result.last().isActive)
+            assertTrue(result.last().manualReviewOnly)
+        }
+    }
+
+    @Test fun anExpiredDuplicateCannotDonateItsIdentityOrCalibration() {
+        val source = WatchTask("from", "B24", TaskCategory.QUEUE_NUMBER, 0L, null, isActive = false)
+        val expired = source.copy(id = "old", keyword = "A38", expiresAtMs = 1000L, manualReviewOnly = true)
+        val tasks = listOf(expired, source)
+        val edited = applyTaskEdit(tasks, source.id, "A38", source.category, 30, 1000L).single()
+        assertEquals(source.id, edited.id)
+        assertFalse(edited.manualReviewOnly || edited.isActive)
+        assertSame(tasks, applyTaskEdit(tasks, expired.id, "B24", source.category, 30, 1000L))
+    }
+
     @Test
     fun editMiddleTaskKeywordPreservesOrderAndActiveFlagAndResetsManualReview() {
         val now = 1_000_000L

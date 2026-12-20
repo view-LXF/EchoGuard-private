@@ -5,6 +5,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class QueueCluesTest {
+    @Test fun invisibleSpacingNeverTurnsALetterIntoABareCall() {
+        for (space in listOf("\u3000", "\u00a0", "\u200B", "\t")) {
+            assertEquals(listOf("B38"), QueueClues.extract("请比" + space + "三十八号顾客"))
+            assertFalse("38" in QueueClues.extract("请A" + space + "38号顾客"))
+        }
+    }
+
     @Test fun digitsAloneDoNotInheritAnyLetter() {
         for (text in listOf("请配三十八号顾客到前排取开", "请38号顾客", "请的三八号顾客")) {
             assertEquals(text, listOf("38"), QueueClues.extract(text))

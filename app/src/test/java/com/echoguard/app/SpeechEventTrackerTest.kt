@@ -14,6 +14,16 @@ class SpeechEventTrackerTest {
         tracker.offer(PinyinFuzzyMatcher.MatchEvaluation(task, .95f, level, "请${task.keyword}号取餐"), end)
     }
 
+    @Test fun aDowngradedFinalCannotRepeatASupplementaryReview() {
+        assertTrue(tracker.claimSupplementary(original, 16_000))
+        offer(original, 20_000)
+        tracker.reconcilePrimaryText("A38", true)
+        assertTrue(tracker.advance(24_000, false, true).isEmpty())
+        assertTrue(tracker.claimSupplementary(original, 112_000))
+        offer(original, 116_000)
+        assertEquals(MatchLevel.HIGH_CONFIDENCE, tracker.advance(120_000, false, true).single().match.level)
+    }
+
     @Test fun replacingOneNumberDoesNotInheritItsCooldownOrLiftAnotherNumbersCooldown() {
         offer(original, 16_000)
         offer(other, 16_000)

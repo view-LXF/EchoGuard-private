@@ -96,6 +96,13 @@ class HotwordSemanticParserTest {
         }
     }
 
+    @Test fun counterLabelsOwnTheirValuesEvenAfterATicketSuffixOrWideSpace() {
+        for (text in listOf("取餐号：A38号 窗口号：B32", "取餐号：A38 窗口号：\u3000B32",
+            "取餐号：A38号 柜台号码：\u00a0B32", "取餐号：A38 窗口号：\u300038")) {
+            assertTrue("$text -> " + keywords(text), keywords(text) == listOf("A38"))
+        }
+    }
+
     @Test fun customerLabelSurvivesNearbyCountersAndReversedColumns() {
         for (text in listOf("取餐号 A38、窗口 B32", "取餐号 A38\n窗口：\nB32", "取餐号 Ａ３８ 柜台 Ｂ３２",
             "取餐号 窗口\nA38 B32", "窗口 取餐号\nB32 A38", "取餐号 A38\n去 B32号取餐窗口", "取餐号 A38\n窗口 D27")) {

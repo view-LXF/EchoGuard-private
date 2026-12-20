@@ -25,6 +25,68 @@ namespace EchoGuardDesktop
         {
             Console.OutputEncoding=new UTF8Encoding(false);
             string root=args[0];
+            Test("ticket columns with wide spacing and suffixes", delegate {
+                foreach (string row in new[]{"取餐号：A38号 窗口号：B32", "取餐号：A38 窗口号：\u3000B32",
+                    "取餐号：A38号 柜台号码：\u00a0B32", "取餐号：A38 窗口号：\u300038"}) {
+                    var parsed = HotwordSemanticParser.Parse(row);
+                    Check(parsed.Count == 1 && parsed[0].Keyword == "A38", row + " -> " +
+                        String.Join(",", parsed.ConvertAll(c => c.Keyword).ToArray()));
+                }
+            });
+            Test("service corrections withdraw only the superseded ticket", delegate {
+                foreach (var row in new[] {
+                    new[]{"请A38号顾客，改为B38号取餐", "B38"},
+                    new[]{"请38号顾客，改为A38号顾客，再改为B38号顾客", "B38"},
+                    new[]{"38号顾客改为A38顾客", "A38"},
+                    new[]{"请A38号顾客，更正为B38号取餐窗口", "A38"},
+                    new[]{"请A38号顾客，更正为B38号取餐服务窗口", "A38"},
+                    new[]{"请A38号顾客，改为B3", "A38"}
+                }) foreach (var code in new[]{"38","A38","B38"}) {
+                    var task = new WatchTask { Id=code, Keyword=code, Category=TaskCategory.QUEUE_NUMBER };
+                    var hit = QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(row[0], task));
+                    Check(code == row[1] ? hit != null && hit.Level == MatchLevel.HIGH_CONFIDENCE : hit == null,
+                        row[0] + " / " + code + " -> " + (hit == null ? "miss" : hit.Level.ToString()));
+                }
+            });
+            Test("affirmative calls are distinct from directions and negative statements", delegate {
+                var task = new WatchTask { Id="38", Keyword="38", Category=TaskCategory.QUEUE_NUMBER };
+                foreach (var text in new[]{"叫到38号顾客取餐", "现在叫到三十八号顾客", "叫 到 38 号顾客取餐"}) {
+                    var hit = QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(text,task));
+                    Check(hit != null && hit.Level == MatchLevel.HIGH_CONFIDENCE, text);
+                }
+                foreach (var text in new[]{"请到38号取餐", "叫到38号窗口", "还没叫到38号顾客", "尚未叫到38号顾客"})
+                    Check(QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(text,task)) == null, text);
+            });
+            Test("customer service counters are places, not customers", delegate {
+                Check(QueueNumberMatcher.LiveQueue(Match("请到A38号顾客服务窗口领取")) == null, "spurious A38");
+                Check(QueueNumberMatcher.LiveQueue(Match("叫到A38号取餐窗口")) == null, "counter");
+                Check(QueueNumberMatcher.LiveQueue(Match("请A38号顾客到窗口取餐")) != null, "actual caller");
+            });
+            Test("a downgraded final cannot repeat a supplementary review", delegate {
+                var tracker = new SpeechEventTracker();
+                Check(tracker.ClaimSupplementary(Target.Id,16000), "first");
+                tracker.Offer(Match("请A38号顾客"),20000);
+                tracker.ReconcilePrimaryText("A38",true);
+                Check(tracker.Advance(24000,false,true).Count == 0,"second review");
+                Check(tracker.ClaimSupplementary(Target.Id,112000), "cooldown moved");
+                tracker.Offer(Match("请A38号顾客"),116000);
+                Check(tracker.Advance(120000,false,true).Count == 1,"upgrade suppressed");
+            });
+            Test("an expired partial cannot publish on a late final", delegate {
+                foreach (var offset in new[]{-800, 0, 800}) {
+                    var tracker = new SpeechEventTracker(strictQueue:true);
+                    tracker.Offer(Match("请A38号"),16000);
+                    tracker.ReconcilePrimaryText("请A38号顾客",true);
+                    Check(tracker.Advance(16000+CircularAudioBuffer.CapacitySamples+offset,false,true).Count ==
+                        (offset < 0 ? 1 : 0),"offset " + offset);
+                }
+            });
+            Test("queue formatting variants reuse a single task without dropping zeros", delegate {
+                var tasks = new List<WatchTask>();
+                foreach (string code in new[]{"A38","A-38","a 38号","A038","38","B38"})
+                    DesktopTasks.Save(tasks,"",code,TaskCategory.QUEUE_NUMBER,5,1000);
+                Check(tasks.Count == 4,"task count " + tasks.Count);
+            });
             Test("snapshot lifetime and task revocation use independent clocks", delegate {
                 var tasks = new List<WatchTask> { new WatchTask { Id="one", Keyword="A38",
                     Category=TaskCategory.QUEUE_NUMBER, IsActive=true } };

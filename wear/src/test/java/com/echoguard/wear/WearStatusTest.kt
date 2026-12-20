@@ -17,6 +17,23 @@ class WearStatusTest {
         "level" to "FUZZY_SUSPECT", "title" to id, "transcript" to "请 $id 取餐"
     )
 
+    @Test fun repeatedEventIdCannotVibrateAgainOrRefreshItsDeadline() {
+        val first = online.receive(alert("one", wall), wall, elapsed)!!
+        assertNull(first.receive(alert("one", wall), wall + 1, elapsed + 1))
+        assertNull(first.receive(alert("one", wall + 1), wall + 1, elapsed + 1))
+        assertEquals("two", first.receive(alert("two", wall), wall + 1, elapsed + 1)?.eventId)
+    }
+
+    @Test fun missingAndMalformedLegacyTimesAreDifferent() {
+        val packet = alert("", wall)
+        for (bad in listOf("", "null", "9223372036854775808")) {
+            assertNull(bad, online.receive(packet + ("timestampMs" to bad), wall, elapsed))
+        }
+        val legacy = online.receive(packet - "timestampMs" - "id", wall, elapsed)!!
+        assertEquals(wall, legacy.eventTime)
+        assertEquals(wall + 1, legacy.receive(packet - "timestampMs" - "id", wall + 1, elapsed + 1)?.eventTime)
+    }
+
     @Test fun staleOrOutOfOrderPacketsDoNotReplaceTheLatestAlert() {
         assertNull(online.receive(alert("A37", wall - 15_000), wall, elapsed))
         val current = online.receive(alert("A38", wall), wall, elapsed)!!

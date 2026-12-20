@@ -103,6 +103,13 @@ class AlertResolutionTest {
         assertNull(event.copy(id = "old").resolve(AlertAction.COMPLETE, adjusted.tasks, 1801))
     }
 
+    @Test fun expiredDuplicatesCannotBlockUndoDuringTheCleanupInterval() {
+        val expired = target.copy(id = "old", expiresAtMs = 1000L)
+        val restored = restoredTasks(listOf(unrelated, expired), listOf(target), 1000L)
+        assertEquals(listOf(target, unrelated), restored)
+        assertNotSame(target, restored.first())
+    }
+
     @Test fun completionAndUndoNeverResurrectOldNotificationActions() {
         val done = event.resolve(AlertAction.COMPLETE, tasks, 1200)!!
         assertSame(target, done.completed)

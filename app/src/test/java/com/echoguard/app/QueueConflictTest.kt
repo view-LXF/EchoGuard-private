@@ -48,6 +48,34 @@ class QueueConflictTest {
         assertEquals(1, tracker.advance(25000, false, true).size)
     }
 
+    @Test fun aCompletedServiceCorrectionWithdrawsOnlyTheSupersededCustomer() {
+        for ((text, expected) in listOf(
+            "请A38号顾客，改为B38号取餐" to "B38",
+            "请38号顾客，改为A38号顾客，再改为B38号顾客" to "B38",
+            "38号顾客改为A38顾客" to "A38",
+            "请A38号顾客，更正为B38号取餐窗口" to "A38",
+            "请A38号顾客，更正为B38号取餐服务窗口" to "A38",
+            "请A38号顾客，改为B3" to "A38"
+        )) {
+            assertEquals(text, listOf(expected), listOf("38", "A38", "B38").filter { direct(it, text) != null })
+            assertEquals(text, MatchLevel.HIGH_CONFIDENCE, direct(expected, text))
+        }
+        for (code in listOf("A38", "B38"))
+            assertEquals(MatchLevel.HIGH_CONFIDENCE, direct(code, "请A38号顾客，另请B38号顾客"))
+    }
+
+    @Test fun affirmativeCallIsNotADirectionOrANegatedAnnouncement() {
+        for (text in listOf("叫到38号顾客取餐", "现在叫到三十八号顾客", "叫 到 38 号顾客取餐")) {
+            assertEquals(text, MatchLevel.HIGH_CONFIDENCE, direct("38", text))
+            assertNull(text, DialectReviewPolicy.choose(text, "请A38号顾客", listOf(task("A38")), 0, strictQueue = true))
+        }
+        for (text in listOf("请到38号取餐", "叫到38号窗口", "还没叫到38号顾客", "尚未叫到38号顾客"))
+            assertNull(text, direct("38", text))
+        assertNull(direct("A38", "请到A38号顾客服务窗口领取"))
+        assertNull(direct("A38", "叫到A38号取餐窗口"))
+        assertEquals(MatchLevel.HIGH_CONFIDENCE, direct("A38", "请A38号顾客到窗口取餐"))
+    }
+
     @Test fun spokenCorrectionsPunctuationAndChains() {
         for ((text, expected) in listOf(
             "请A38号顾客，更正为比三十八号顾客" to "B38",

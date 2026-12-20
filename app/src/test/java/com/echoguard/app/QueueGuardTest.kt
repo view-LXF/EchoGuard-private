@@ -35,6 +35,20 @@ class QueueGuardTest {
         assertFalse(QueueGuard.conflict("请到二号窗口", a))
     }
 
+    @Test fun supplementaryRoutesRespectConflictingTopTranscripts() {
+        val yes = "请A38号顾客"
+        val no = "请B38号顾客"
+        val input = QueueObservation("听不清", "请比三十八号顾客", "", yes, emptyList(), emptyList(), "", "")
+        for (case in listOf(input, input.copy(dialect = "请B38号取餐"),
+            input.copy(dialect = "", clean = no, rawCandidates = listOf(yes), cleanCandidates = listOf(yes)),
+            input.copy(primary = "请没听清号顾客", dialect = "", clean = no, fixed = yes, fixedClean = yes))) {
+            assertEquals(case.toString(), QueueDecision.MISS, QueueComparison.decide(case, "A38", true).decision)
+        }
+        for (benign in listOf("", "请到二号窗口")) {
+            assertEquals(QueueDecision.REVIEW, QueueComparison.decide(input.copy(dialect = benign), "A38", true).decision)
+        }
+    }
+
     @Test fun twoModelsMustAgreeOnDigitsAndConstrainTheLetter() {
         val h = a.copy(keyword = "H71")
         val main = "请爱去七十一号顾客"
