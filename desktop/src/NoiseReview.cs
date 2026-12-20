@@ -96,6 +96,13 @@ namespace EchoGuardDesktop
                 filtered=NoiseReviewFilter.Process(raw);
                 var result=new NoiseReviewResult();
                 result.ReviewedText=transcribe(filtered);
+                string unclear = strictQueue ? QueueNumberMatcher.CustomerHundredsCode(primary, true) : null;
+                if (unclear != null) {
+                    // Do not fall through to alternatives if the denoised call conflicts.
+                    result.Match=QueueNumberMatcher.ReviewHundreds(unclear,result.ReviewedText,tasks,now);
+                    if(result.Match!=null)result.Path="denoise";
+                    return result;
+                }
                 result.Match=NoiseReviewPolicy.Choose(primary,result.ReviewedText,tasks,now,strictQueue);
                 if(result.Match!=null){result.Path="denoise";return result;}
                 result.RawAlternatives=alternatives(raw);

@@ -299,6 +299,61 @@ namespace EchoGuardDesktop
             return target;
         }
 
+        // Do not add 领悟 to the normal number parser. Outside this whole utterance
+        // it is an ordinary word. In particular 二十领悟 must never become 25.
+        // Decode a spoken prefix before looking at any tasks. No missing letters.
+        static readonly Regex CustomerHundreds = new Regex(
+            @"\A[请情](?<letter>[A-Za-z]|[\u4e00-\u9fff]{1,3})" +
+            @"(?<number>[一二两三四五六七八九]百(?:领悟|零五)|[1-9]05)[号好](?:顾客|客人|旅客|患者)" +
+            @"(?:请?(?:到|来|去|前往)?(?:前台|柜台|窗口)?(?:聚餐|" + ServiceAction + @"))?[。！.!]?\z");
+
+        internal static string CustomerHundredsCode(string text, bool requireUnclear)
+        {
+            if (string.IsNullOrWhiteSpace(text) ||
+                (requireUnclear && text.IndexOf('悟') < 0)) return null;
+            var match = CustomerHundreds.Match(Regex.Replace(text, @"\s+", ""));
+            if (!match.Success) return null;
+            string letter = match.Groups["letter"].Value;
+            if (!Regex.IsMatch(letter, "^[A-Za-z]$"))
+            {
+                int consumed;
+                string prefix = MatchSpokenLetterPrefix(letter, out consumed);
+                if (consumed != letter.Length || prefix.Length != 1) return null;
+                letter = prefix;
+            }
+            string digits = ParseChineseNumber(match.Groups["number"].Value.Replace("领悟", "零五"));
+            return digits == null ? null : letter.ToUpperInvariant() + digits;
+        }
+
+        // Only the denoised review path may ask for confirmation. These are two
+        // readings of one utterance by the same recognizer, not independent votes.
+        internal static PinyinFuzzyMatcher.MatchResult ReviewHundreds(
+            string code, string denoised, IList<WatchTask> tasks, long now)
+        {
+            if (code != CustomerHundredsCode(denoised, false)) return null;
+            WatchTask selected = null;
+            foreach (var task in tasks)
+            {
+                if (!task.IsActive || task.IsExpired(now)) continue;
+                var target = StrictQueueTarget(task);
+                if (target == null) continue;
+                string prefix = target.Groups[1].Value.ToUpperInvariant(), digits = target.Groups[2].Value;
+                if (prefix + digits == code)
+                {
+                    if (selected != null) return null;
+                    selected = task;
+                }
+                else if ((prefix.Length == 0 || prefix == code.Substring(0, 1)) &&
+                         (digits.TrimStart('0') == code.Substring(1) || digits.TrimStart('0') == code[1] + "00"))
+                    return null; // competing ticket or the truncated hundreds reading
+            }
+            if (selected == null) return null;
+            float score = Math.Min(.75f, selected.HighThreshold - .01f);
+            if (score < selected.FuzzyThreshold) return null;
+            return new PinyinFuzzyMatcher.MatchResult { Task = selected, MatchedSnippet = denoised,
+                Confidence = score, Level = MatchLevel.FUZZY_SUSPECT };
+        }
+
         // Keep the legacy recognizer scores for replays. Live queue dispatch needs the
         // complete unprompted ticket before it can even ask the listener to confirm.
         internal static PinyinFuzzyMatcher.MatchResult LiveQueue(PinyinFuzzyMatcher.MatchResult match)
@@ -307,6 +362,8 @@ namespace EchoGuardDesktop
             WatchTask task = match.Task;
             Match t = StrictQueueTarget(task);
             if (t == null) return match;
+            // The partial hundreds reading must not alert the owner of the shorter ticket.
+            if (CustomerHundredsCode(match.MatchedSnippet, true) != null) return null;
             string prefix = t.Groups[1].Value.ToUpperInvariant();
             bool found = false;
             foreach (Number n in Extract(match.MatchedSnippet ?? "")) {
@@ -340,6 +397,7 @@ namespace EchoGuardDesktop
         {
             Match target = StrictQueueTarget(task);
             if (target == null) return true;
+            if (CustomerHundredsCode(primary, true) != null) return false;
             string prefix = target.Groups[1].Value.ToUpperInvariant(), digits = target.Groups[2].Value;
             Predicate<Number> complete = n => ReviewableCall(n, task) && n.Prefix == prefix &&
                 n.Digits == digits && n.Suffix.Length == 0;

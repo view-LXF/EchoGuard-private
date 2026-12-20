@@ -34,8 +34,68 @@ namespace EchoGuardDesktop
 
         static NoiseReviewResult Review(string target, string primary, string denoised, string alt, bool strict)
         {
-            return NoiseReviewPipeline.Run(primary, new short[0], new[] { Ticket(target) }, 0,
+            return NoiseReviewPipeline.Run(primary, new short[800], new[] { Ticket(target) }, 0,
                 pcm => denoised, pcm => new[] { alt }, strict);
+        }
+
+        static void CheckHundreds(string version)
+        {
+            const string noisy = "情比二百领悟好顾客到前台聚餐";
+            var b = Ticket("B205");
+            Check(QueueNumberMatcher.Extract(noisy)[0].Digits == "200", "global homophone substitution");
+            Check(Manual(QueueNumberMatcher.MatchNumber(noisy, b)), "legacy fuzzy score changed");
+            if (version == "before") return;
+            foreach (string secondary in new[] { noisy, "请 比 二百 领悟 好 顾客 取餐", "请比二百零五号顾客取餐", "请B205号顾客取餐" })
+            {
+                var result = Review("B205", noisy, secondary, "", true);
+                Check(Manual(result.Match) && result.Match.Task.Keyword == "B205" && result.Path == "denoise",
+                    "bounded B205 review");
+                Check(result.Match.MatchedSnippet == secondary && result.ReviewedText == secondary,
+                    "never rewrite the transcript in the alert");
+            }
+            foreach (var pair in new[] { new[] { "A305", "请A三百领悟号顾客取件" },
+                                         new[] { "H705", "请艾尺七百领悟号旅客" } })
+            {
+                Check(Manual(Review(pair[0], pair[1], pair[1], "", true).Match), "other explicit prefix");
+                Check(Early(Ticket(pair[0]), pair[1]) == 0, "uncertain ending woke user");
+            }
+            foreach (var other in new[] { "205", "A205", "D205", "B25", "B200", "B206", "B0205", "B2050", "B205A" })
+            {
+                Check(Review(other, noisy, noisy, "", true).Match == null, "cross-ticket recovery " + other);
+                Check(Early(Ticket(other), noisy) == 0, "cross-ticket early wake " + other);
+            }
+            Check(QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(noisy, Ticket("B200"))) == null,
+                "unclear tail assigned to B200");
+            Check(Early(Ticket("B200"), "请比二百号顾客取餐") == 1, "genuine B200");
+            foreach (string other in new[] { "", "请比二百号顾客", "请比二百零六号顾客", "请二百领悟号顾客",
+                "请A二百领悟号顾客", "请第二百领悟号顾客", "请比二十领悟号顾客", "请比二百领悟人生",
+                "请比二百领悟六号顾客", "请比二百领悟号取餐窗口", "请到比二百领悟号顾客", "请比二百领悟号",
+                noisy + "，请B200号", "请B206号顾客，" + noisy, "请B0205号顾客", "请B2050号顾客" })
+            {
+                Check(Review("B205", noisy, other, "请B205号顾客", true).Match == null, "conflicting denoise " + other);
+                Check(Review("B205", other, noisy, "", true).Match == null, "conflicting primary " + other);
+            }
+            Check(Review("B25", "请比二十领悟号顾客", "请比二十领悟号顾客", "", true).Match == null,
+                "a tens expression must not turn into 25");
+            Check(Review("B205", noisy, noisy, "", false).Match == null, "legacy review changed");
+            Check(DialectReviewPolicy.Choose(noisy, "请B200号顾客", new[] { Ticket("B200") }, 0) == null,
+                "dialect reassigned an unclear ending");
+            foreach (var tasks in new[] { new[] { b, Ticket("B200") }, new[] { Ticket("B0205"), b },
+                new[] { b, Ticket("205") }, new[] { Ticket("B205"), b } })
+            {
+                Check(NoiseReviewPipeline.Run(noisy, new short[800], tasks, 0, pcm => noisy,
+                    pcm => new[] { "请B200号顾客" }, true).Match == null, "competing ticket");
+            }
+            b.HighThreshold = .72f;
+            Check(Manual(NoiseReviewPipeline.Run(noisy, new short[800], new[] { b }, 0, pcm => noisy,
+                pcm => new string[0], true).Match), "low high threshold");
+            b.FuzzyThreshold = .72f;
+            Check(NoiseReviewPipeline.Run(noisy, new short[800], new[] { b }, 0, pcm => noisy,
+                pcm => new string[0], true).Match == null, "no safe review score");
+            b.IsActive = false;
+            b.FuzzyThreshold = .65f;
+            Check(NoiseReviewPipeline.Run(noisy, new short[800], new[] { b }, 0, pcm => noisy,
+                pcm => new string[0], true).Match == null, "inactive ticket");
         }
 
         static void Replay(string version)
@@ -56,13 +116,13 @@ namespace EchoGuardDesktop
             Check(Review("E47", e, e2, eAlt, true).Match == null, "explicit seventeen must block E47");
             Check(Review("H15", h, h2, "", true).Match == null, "ambiguous prefix must not create H");
             var result = Review("B205", b, b, "", true);
-            Check(result.Match == null, "unexpected B205 recovery");
+            Check(version == "before" ? result.Match == null : Manual(result.Match), "B205 paired replay");
+            CheckHundreds(version);
             Console.WriteLine("{0}: strict E47 MISS / H15 MISS / B205 {1}", version,
                 result.Match == null ? "MISS" : result.Path);
-            Console.WriteLine("legacy controls E47 consensus={0}, H15 review={1}, B205 main review={2}",
-                Manual(Review("E47", e, e2, eAlt, false).Match),
-                Manual(Review("H15", h, h2, "", false).Match),
-                Manual(QueueNumberMatcher.MatchNumber(b, Ticket("B205"))));
+            Check(Manual(Review("E47", e, e2, eAlt, false).Match), "legacy E47 consensus");
+            Check(Manual(Review("H15", h, h2, "", false).Match), "legacy H15 review");
+            Check(Manual(QueueNumberMatcher.MatchNumber(b, Ticket("B205"))), "legacy B205 main");
 
             var task = Ticket("B205");
             const string complete = "请B205号顾客取餐";
