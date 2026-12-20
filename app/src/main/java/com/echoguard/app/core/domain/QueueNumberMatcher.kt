@@ -120,9 +120,10 @@ object QueueNumberMatcher {
     private const val CUSTOMER = "(?:顾客|旅客|乘客|患者|客人|先生|女士)"
     private const val PREVIOUS = "号$CUSTOMER?[，,。；;、]*$CHANGE"
     private val correctedLead = Regex("[0-9零〇幺一二两三四五六七八九十百千万]$PREVIOUS$")
+    private val correctedPrefix = aliases.keys.joinToString("|", "(?:[A-Za-zＡ-Ｚａ-ｚ]|第|", ")?", transform = { Regex.escape(it) })
     private val correctedTail = Regex(
-        "^$PREVIOUS[A-Za-zＡ-Ｚａ-ｚ]?[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}号" +
-            "(?:$CUSTOMER|[，,。！？!?]*$)"
+        "^$PREVIOUS$correctedPrefix[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}号" +
+            "(?:$CUSTOMER|[，,。！？!?]*$|[，,。；;、]*$CHANGE)"
     )
 
     private val directNumericLead = Regex(
@@ -133,7 +134,7 @@ object QueueNumberMatcher {
         val lead = before.filterNot(Char::isWhitespace)
         return when {
             lead.isEmpty() || directNumericLead.containsMatchIn(lead) ||
-                (lead.endsWith("为") && correctedLead.containsMatchIn(lead)) -> NumericLead.DIRECT
+                ('为' in lead && correctedLead.containsMatchIn(lead)) -> NumericLead.DIRECT
             lead.endsWith("第") -> NumericLead.ORDINAL
             // One unrecognized Mandarin syllable in place of 请 may support a
             // secondary manual review only. Never assign that syllable a letter.

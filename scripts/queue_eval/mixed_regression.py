@@ -44,8 +44,9 @@ def compare_matrix():
         for arm in ('text', 'audio'):
             describe(kind, part, arm)
         if kind in ('turn', 'bare_to_bare'):
-            changed = [a['id'] for a, b in part if a != b]
-            check(not changed, 'Changed true numeric call in ' + kind + ': ' + ', '.join(changed))
+            changed = [(a['id'], arm, a[arm], b[arm]) for a, b in part
+                       for arm in ('text', 'audio') if a[arm] != b[arm]]
+            check(not changed, f'Changed true numeric call in {kind}: {changed!r}')
         if kind == 'ordinal_to_bare':
             check(all(b['audio']['result'] != 'AUTO' and b['text']['result'] != 'AUTO' for _, b in part),
                   'Ambiguous ordinal woke the user')
@@ -62,12 +63,15 @@ def compare_matrix():
             check(not any(row['audio']['result'] == 'AUTO' for _, row in part),
                   'Cross-ticket automatic alert: ' + kind)
     current = [after for _, after in pairs]
-    print('Live matrix digest', hashlib.sha256(json.dumps(current, sort_keys=True, separators=(',', ':')).encode()).hexdigest())
+    # Freeze the exact 8000abe rows, not just the total numbers of errors. This
+    # includes target, kind, decision, path and retry flag in both arms.
+    digest = hashlib.sha256(json.dumps(current, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    print('Live matrix digest', digest)
     for before, after in pairs:
         if before['kind'] == 'letter_to_bare' and after['audio']['result'] == 'REVIEW':
             print('residual same-suffix review', before['id'], before['audio']['result'], after['audio']['path'])
-        if before['kind'] in ('turn', 'bare_to_bare') and before != after:
-            print('changed numeric call', before['id'], before['audio'], after['audio'])
+    check(digest == '46da6b4a97c8fbaad9e0be784fb73f04452499c9cf9b41061850d69d7b1d99ec',
+          'Mixed comparison differs from 8000abe. Inspect per-target decisions before accepting any change.')
 
 
 def compare_other_studies():
@@ -90,6 +94,12 @@ def compare_other_studies():
                 counts[label, prior['result'], result['result']] += 1
                 if prior != result:
                     print('changed external pair', name, trial['id'], target, label, prior, result)
+                    check((name, trial['id'], target, label) in {
+                        ('legacy', 'ho_k_9207', '9207', 'pos'),
+                        ('holdout', 'v1_13_positive_pcafe', '42', 'pos'),
+                    } and prior == {'result': 'AUTO', 'path': 'main', 'retried': False}
+                      and result == {'result': 'REVIEW', 'path': 'dialect', 'retried': False},
+                          f"Unexpected change in {name} {trial['id']} {target}")
                 if trial['positive'] and prior['result'] != 'MISS':
                     if result['result'] == 'MISS':
                         lost.append(trial['id'])
@@ -102,7 +112,7 @@ def compare_other_studies():
             print('Other suite', name, sorted(counts.items()))
         print('Other studies: lost', lost, 'worsened negatives', worsened, 'downgrades', downgraded)
         check(not lost and not worsened, 'Delivery regression outside the mixed-prefix study')
-        check(set(downgraded) <= {'ho_k_9207', 'v1_13_positive_pcafe'}, 'Unexpected automatic downgrade')
+        check(sorted(downgraded) == ['ho_k_9207', 'v1_13_positive_pcafe'], 'Changed downgrade set')
         check(total == 1741, 'Missing other studies')
         print('PASS 1741 additional script/target comparisons on fixed decodes')
     finally:

@@ -49,27 +49,32 @@ internal object QueueDelivery {
         return match.copy(confidence = score, level = MatchLevel.FUZZY_SUSPECT)
     }
 
-    // A decoder can omit 号 entirely. Only explicit customer labels count here.
-    // Keep letter and leading zeros intact and never use folding as positive evidence.
-    private val customerCode = Regex("""(?<![A-Za-z0-9])([A-Za-z][0-9]{2,5})号?(?:顾客|旅客|乘客|患者|客人|先生|女士)""")
+    // A decoder can omit 号. Compatibility folding is only a veto. A separate
+    // customer in the original text must not be manufactured by normalization.
+    private val customerCode = Regex(
+        """(?<![A-Za-z0-9])([A-Za-z])([0-9零〇幺一二两三四五六七八九十百千万]{2,8})号?(?:顾客|旅客|乘客|患者|客人|先生|女士)"""
+    )
+
+    private fun customerCodes(text: String): Sequence<String> = customerCode.findAll(text).mapNotNull {
+        val digits = QueueNumberMatcher.parseChineseNumber(it.groupValues[2]) ?: return@mapNotNull null
+        it.groupValues[1].uppercase() + digits
+    }
 
     private fun contradictsCustomer(text: String, task: WatchTask, code: String): Boolean {
         if (text.isBlank()) return false
-        if ('为' in text) {
-            val found = mentions(text, task)
-            if (found.any { it.withdrawn } && found.none {
-                    !it.withdrawn && !it.hasPlaceSuffix && !it.isContextualNonIdentifier(task) &&
-                        it.isRightBoundaryClosed && (it.prefix.isNotEmpty() ||
-                            it.numericLead == QueueNumberMatcher.NumericLead.DIRECT)
-                }) return true
-        }
-        if (text.none { it in 'A'..'Z' || it in 'a'..'z' || it in 'Ａ'..'Ｚ' || it in 'ａ'..'ｚ' }) return false
-        val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).replace(spacedLetter, "")
-        val labels = customerCode.findAll(normalized).map { it.groupValues[1].uppercase() }
-        if (labels.none { it != code }) return false
-        return mentions(text, task).none { !it.withdrawn && !it.hasPlaceSuffix && !it.isContextualNonIdentifier(task) &&
-            it.isRightBoundaryClosed && (it.prefix.isNotEmpty() ||
-                it.numericLead == QueueNumberMatcher.NumericLead.DIRECT || it.numericLead == QueueNumberMatcher.NumericLead.ORDINAL) }
+        val canCorrect = '为' in text
+        val hasLetter = text.any { it in 'A'..'Z' || it in 'a'..'z' || it in 'Ａ'..'Ｚ' || it in 'ａ'..'ｚ' }
+        if (!canCorrect && !hasLetter) return false
+        val found = mentions(text, task)
+        if (found.any { !it.withdrawn && !it.hasPlaceSuffix && !it.repeatedPlaceMarker &&
+                !it.isContextualNonIdentifier(task) && it.isRightBoundaryClosed && it.hasCallEvidence &&
+                (it.prefix.isNotEmpty() || it.numericLead == QueueNumberMatcher.NumericLead.DIRECT ||
+                    it.numericLead == QueueNumberMatcher.NumericLead.ORDINAL) }) return false
+        if (found.any { it.withdrawn }) return true
+        if (!hasLetter || customerCodes(text).any { it == code }) return false
+        val folded = Normalizer.normalize(text, Normalizer.Form.NFKC)
+            .filterNot(Char::isWhitespace).replace(spacedLetter, "")
+        return customerCodes(folded).any { it != code }
     }
 
     /** An explicit letter for the same suffix cannot be removed by a second decoder.

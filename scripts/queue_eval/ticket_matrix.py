@@ -29,6 +29,8 @@ def run(label, command):
         raise ValueError('Wrong number of unique cases or positives')
     stream = ''.join(f'{text}\t{target}\n' for _, text, target, _ in rows)
     digest = hashlib.sha256(stream.encode()).hexdigest()
+    if digest != 'bc4699b44b8b8e44a6b390c122cadee3f1c41cc990c50ea0ca4efedf375a2b6e':
+        raise ValueError('Grid input changed')
     verdicts = subprocess.run(command, input=stream, encoding='utf-8', stdout=subprocess.PIPE,
                               check=True, timeout=105).stdout.splitlines()
     counters = Counter()
@@ -47,7 +49,10 @@ def run(label, command):
     for key, count in sorted(counters.items()):
         print(label, *key, count)
     print('Grid', label, len(rows), 'mismatches', len(failures), 'input', digest, flush=True)
-    if label.endswith('-current') and failures:
+    expected = {'android-8000abe': (900, 180), 'windows-8000abe': (900, 0),
+                'android-current': (0, 0), 'windows-current': (0, 0)}
+    errors = (counters['correction', 'MISS', 'AUTO'], counters['correction', 'AUTO', 'MISS'])
+    if errors != expected[label] or sum(errors) != len(failures):
         raise AssertionError(f'{label} first mismatches: {failures[:5]}')
 
 

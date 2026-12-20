@@ -19,7 +19,7 @@ namespace EchoGuardDesktop
         sealed class Pending {
             public PinyinFuzzyMatcher.MatchResult Match;
             public long Trigger, Start;
-            public bool InstantNotified;
+            public bool InstantNotified, WaitForFinal;
         }
         sealed class Previous { public long Sample; public int Rank; }
         readonly Dictionary<string,Pending> _pending = new Dictionary<string,Pending>();
@@ -60,6 +60,8 @@ namespace EchoGuardDesktop
                         _competingIds.Add(task.Id);
                     } else first.Add(digits, task.Id);
                 }
+                foreach (var item in _pending)
+                    if (_competingIds.Contains(item.Key)) item.Value.WaitForFinal = true;
             }
         }
         long _lastVoice;
@@ -120,7 +122,8 @@ namespace EchoGuardDesktop
                 if (_previous.TryGetValue(match.Task.Id, out old) && end - old.Sample < 96000 && Rank(match.Level) <= old.Rank) return;
                 long rawStart = Math.Max(0, end - 42400);
                 long adaptedStart = (_utteranceStart >= 0 && end - _lastVoice <= 24000) ? Math.Max(rawStart, _utteranceStart) : rawStart;
-                _pending[match.Task.Id] = new Pending { Match = match, Trigger = end, Start = adaptedStart };
+                _pending[match.Task.Id] = new Pending { Match = match, Trigger = end, Start = adaptedStart,
+                    WaitForFinal = _competingIds.Contains(match.Task.Id) };
                 _lastVoice = Math.Max(_lastVoice, end);
             }
         }
@@ -133,7 +136,7 @@ namespace EchoGuardDesktop
                 foreach (var item in _pending.Values)
                 {
                     if (item.InstantNotified || item.Match.Level != MatchLevel.HIGH_CONFIDENCE) continue;
-                    bool locked = IsRightBoundaryLocked(item.Match);
+                    bool locked = IsRightBoundaryLocked(item);
                     if (locked)
                     {
                         item.InstantNotified = true;
@@ -143,9 +146,10 @@ namespace EchoGuardDesktop
                 return woken;
             }
         }
-        bool IsRightBoundaryLocked(PinyinFuzzyMatcher.MatchResult match)
+        bool IsRightBoundaryLocked(Pending item)
         {
-            return !_competingIds.Contains(match.Task.Id) &&
+            var match = item.Match;
+            return !item.WaitForFinal &&
                 QueueNumberMatcher.HasClosedTargetBoundary(match.MatchedSnippet ?? "", match.Task, _strictQueue);
         }
         public List<Completed> Advance(long end, bool energetic, bool final)
@@ -165,7 +169,7 @@ namespace EchoGuardDesktop
                     if (!final && !limit && !quiet) continue;
                     var pending = pair.Value;
                     if (!final && _strictQueue && pending.Match.Task.Category == TaskCategory.QUEUE_NUMBER &&
-                        QueueNumberMatcher.CanHandle(pending.Match.Task) && !IsRightBoundaryLocked(pending.Match)) {
+                        QueueNumberMatcher.CanHandle(pending.Match.Task) && !IsRightBoundaryLocked(pending)) {
                         // 等待句尾确认。识别器未返回终句时，过了环形缓存时限就丢弃该候选。
                         if (end - pending.Trigger >= CircularAudioBuffer.CapacitySamples) _pending.Remove(pair.Key);
                         continue;

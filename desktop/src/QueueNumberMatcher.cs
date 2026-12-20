@@ -44,8 +44,14 @@ namespace EchoGuardDesktop
         const string Customer = @"(?:顾客|旅客|乘客|患者|客人|先生|女士)";
         const string PreviousCustomer = @"号" + Customer + @"?[，,。；;、]*(?:更正为|改为|应为)[，,、：:]*请?";
         static readonly Regex CorrectedLead = new Regex(@"[0-9零〇幺一二两三四五六七八九十百千万]" + PreviousCustomer + "$");
-        static readonly Regex CorrectedTail = new Regex("^" + PreviousCustomer +
-            @"[A-Za-zＡ-Ｚａ-ｚ]?[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}号(?:" + Customer + @"|[，,。！？!?]*$)");
+        static string CorrectionPrefix()
+        {
+            var names = new List<string> { "[A-Za-zＡ-Ｚａ-ｚ]", "第" };
+            for (int i = 0; i < Aliases.GetLength(0); ++i) names.Add(Regex.Escape(Aliases[i, 0]));
+            return "(?:" + String.Join("|", names.ToArray()) + ")?";
+        }
+        static readonly Regex CorrectedTail = new Regex("^" + PreviousCustomer + CorrectionPrefix() +
+            @"[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}号(?:" + Customer + @"|[，,。！？!?]*$|[，,。；;、]*(?:更正为|改为|应为))");
         static readonly Regex SpacedLetter = new Regex(@"(?<=[A-Za-z])[\s·•・.‐–—-]+(?=[0-9零〇幺一二两三四五六七八九十百千万])");
         static readonly Regex Spaces = new Regex(@"\s+");
         static readonly Regex Direction = new Regex(@"(?:(?<!轮)到|去|至|前往)$");
@@ -205,7 +211,7 @@ namespace EchoGuardDesktop
                 string lead = prefix.Length == 0 ? Spaces.Replace(before, "") : "";
                 result.Add(new Number {
                     DirectLead = prefix.Length == 0 && (DirectNumericLead.IsMatch(lead) ||
-                        (lead.EndsWith("为",StringComparison.Ordinal) && CorrectedLead.IsMatch(lead))),
+                        (lead.Contains("为") && CorrectedLead.IsMatch(lead))),
                     OrdinalLead = prefix.Length == 0 && lead.EndsWith("第", StringComparison.Ordinal),
                     Withdrawn = tail.Contains("为") && CorrectedTail.IsMatch(Spaces.Replace(tail, "")),
                     Prefix = prefix, Digits = digits, Suffix = suffix, IsDestinationContext = isDestination, IsCasualContext = isCasual,
