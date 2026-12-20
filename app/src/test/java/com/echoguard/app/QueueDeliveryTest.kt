@@ -42,6 +42,23 @@ class QueueDeliveryTest {
         assertEquals(QueueDecision.AUTO, QueueComparison.decide(views("请038号顾客取餐"), "038", true).decision)
     }
 
+    @Test fun locationAndUnusualLetterSpacingCannotBeReassignedToDigits() {
+        val bare = "请38号顾客取餐"
+        val ticket = task("38")
+        for (other in listOf("请到A38号取餐窗口", "请Ａ38号顾客取餐", "请Ａ３８号顾客取餐",
+            "请A·38号顾客取餐", "请a — 38号顾客", "请A38号顾客，您的柜台号码是38号，请排队办理")) {
+            val turn = QueueObservation(other, "请顾客取餐", bare, "", emptyList(), emptyList(), "", "")
+            assertEquals(other, QueueDecision.MISS, QueueComparison.decide(turn, "38", true).decision)
+            assertTrue(other, QueueDelivery.blocksBareReview(ticket, bare, other))
+            val tracker = SpeechEventTracker(strictQueue = { true })
+            QueueNumberMatcher.match(other, ticket)?.let { tracker.offer(it, 16000L) }
+            assertTrue(other, tracker.pollInstantWake(16000L).isEmpty())
+            assertTrue(other, tracker.advance(17000L, false, true).isEmpty())
+            assertFalse(other, QueueDelivery.blocksBareReview(ticket, bare, other + "。请38号顾客"))
+        }
+        assertEquals(QueueDecision.AUTO, QueueComparison.decide(views("请38号顾客到A38号窗口"), "38", true).decision)
+    }
+
     @Test fun oneUnclearSyllableCanOnlySupportASecondaryManualCheck() {
         val ticket = task("471")
         val text = "平四七一号顾客到窗口取餐"

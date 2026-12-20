@@ -44,5 +44,4 @@ trap 'rm -rf -- "$scratch" "$out"' EXIT
 java -Dfile.encoding=UTF-8 -cp "$compiler" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
     -no-stdlib -no-reflect -jvm-target 17 -cp "$cp" -d "$out" "${sources[@]}"
 java -cp "$out:$cp" org.junit.runner.JUnitCore "${tests[@]/#/com.echoguard.app.}"
-python3 -B -X utf8 scripts/queue_eval/mixed_regression.py
 python3 -B -X utf8 scripts/queue_eval/verify_all.py --kotlin

@@ -22,7 +22,7 @@ def evaluate(proc,row,keyword,letters=False,delivery=False,current=False,*,live=
     arms=ARMS+('letters',) if letters else ARMS
     command = 'current' if current else 'delivery' if delivery else 'letters' if letters else 'compare'
     if live:
-        if letters or delivery:
+        if letters or delivery or current:
             raise ValueError("Live strict mode has no legacy switches")
         command, arms = 'live', ('guard',)
     outputs=replay.exchange(proc,command,keyword,*[encode(row[k]) for k in FIELDS]).split('\t')

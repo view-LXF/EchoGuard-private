@@ -43,6 +43,18 @@ def compare_matrix():
         part = [(a, b) for a, b in pairs if a['kind'] == kind]
         for arm in ('text', 'audio'):
             describe(kind, part, arm)
+        if kind in ('turn', 'bare_to_bare'):
+            check(all(a == b for a, b in part), 'Changed true numeric call in ' + kind)
+        if kind == 'ordinal_to_bare':
+            check(all(b['audio']['result'] != 'AUTO' and b['text']['result'] != 'AUTO' for _, b in part),
+                  'Ambiguous ordinal woke the user')
+        if kind == 'letter_to_bare':
+            check(len(part) == 104 and totals([a for a, _ in part], 'audio') == (18, 44, 42),
+                  'Mixed control baseline changed')
+            check(sum(b['audio']['result'] == 'REVIEW' for _, b in part) <= 30,
+                  'More cross-ticket reviews than c072f17')
+            check(all(a['audio']['result'] != 'MISS' or b['audio']['result'] == 'MISS' for a, b in part),
+                  'Previously quiet cross-ticket listener alerted')
         if kind in NEGATIVE:
             check(not any(row['text']['result'] != 'MISS' for _, row in part),
                   'Clear wrong target passed: ' + kind)
@@ -89,6 +101,7 @@ def compare_other_studies():
             print('Other suite', name, sorted(counts.items()))
         print('Other studies: lost', lost, 'worsened negatives', worsened, 'downgrades', downgraded)
         check(not lost and not worsened, 'Delivery regression outside the mixed-prefix study')
+        check(set(downgraded) <= {'ho_k_9207', 'v1_13_positive_pcafe'}, 'Unexpected automatic downgrade')
         check(total == 1741, 'Missing other studies')
         print('PASS 1741 additional script/target comparisons on fixed decodes')
     finally:

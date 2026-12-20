@@ -1,9 +1,14 @@
 package com.echoguard.app.core.domain
 
 import com.echoguard.app.core.domain.PinyinFuzzyMatcher.MatchEvaluation
+import java.text.Normalizer
 
 /** Last delivery check, separate from recognition and the frozen queue comparison. */
 internal object QueueDelivery {
+    // Compatibility folding is a veto only. Never manufacture a positive reading
+    // from a spelling that the recognizer did not actually return.
+    private val spacedLetter = Regex("""(?<=[A-Za-z])[\s·•・.‐–—-]+(?=[0-9零〇幺一二两三四五六七八九十百千万])""")
+
     private fun mentions(text: String, task: WatchTask): List<QueueNumberMatcher.SpokenNumber> {
         val code = QueueGuard.key(task) ?: return emptyList()
         return QueueNumberMatcher.extract(text).filter { it.prefix + it.digits + it.suffix == code }
@@ -63,8 +68,12 @@ internal object QueueDelivery {
                     prior.none { previous -> previous.filterNot(Char::isWhitespace) == reviewed.filterNot(Char::isWhitespace) })
             }) return true
         return prior.any { text ->
-            val found = calls(text)
-            found.any { it.prefix.isNotEmpty() || it.suffix.isNotEmpty() } && found.none(::supported)
+            val normalized = Normalizer.normalize(text, Normalizer.Form.NFKC).replace(spacedLetter, "")
+            val other = QueueNumberMatcher.extract(normalized).any {
+                it.digits == code && (it.prefix.isNotEmpty() || it.suffix.isNotEmpty() ||
+                    it.hasPlaceSuffix || it.isDestinationContext || it.repeatedPlaceMarker)
+            }
+            other && calls(text).none(::supported)
         }
     }
 

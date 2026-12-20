@@ -139,8 +139,8 @@ def calculate(folder, group, classes=None, *, assignments=None, live=False):
             # Isolate the text rule by sending only the script as a perfect primary transcript.
             text = dict(main=lines[key], dialect='', retry='', clean='', nb=[], nbClean=[], fixed='', fixedClean='')
             rows.append(dict(id=key, target=target, kind=kind,
-                             text=evaluate(proc, text, target, current=True, live=live)['guard'],
-                             audio=evaluate(proc, decoded[key], target, current=True, live=live)['guard']))
+                             text=evaluate(proc, text, target, current=not live, live=live)['guard'],
+                             audio=evaluate(proc, decoded[key], target, current=not live, live=live)['guard']))
     finally:
         proc.stdin.close()
         proc.wait()

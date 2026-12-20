@@ -125,3 +125,4 @@ if __name__=='__main__':
     if args.kotlin:
         bundled=ROOT/'comparison/6254cf4'
         kotlin_checks(args.source or (bundled if bundled.is_dir() else None))
+        run([sys.executable, '-B', '-X', 'utf8', HERE/'mixed_regression.py'], cwd=ROOT, check=True)

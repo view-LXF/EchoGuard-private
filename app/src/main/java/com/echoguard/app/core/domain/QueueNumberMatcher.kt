@@ -114,7 +114,7 @@ object QueueNumberMatcher {
     enum class NumericLead { DIRECT, ORDINAL, SINGLE_SYLLABLE, UNKNOWN }
 
     private val directNumericLead = Regex(
-        """(?:请|轮到|叫到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|号码)(?:是|为)?)[，,、：:]*$"""
+        """(?:请|轮到|叫到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|排队号码|取餐号码)(?:是|为)?)[，,、：:]*$"""
     )
 
     private fun numericLead(before: String): NumericLead {
