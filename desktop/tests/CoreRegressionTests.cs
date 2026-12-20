@@ -25,6 +25,15 @@ namespace EchoGuardDesktop
         {
             Console.OutputEncoding=new UTF8Encoding(false);
             string root=args[0];
+            Test("numeric counter labels cannot become customer tickets", delegate {
+                string input = "窗口号码：３８\n取餐号：Ａ０３８\n窗口号码：Ａ０３８\n取餐号：Ｂ３２";
+                var tickets = HotwordSemanticParser.Parse(input).FindAll(c => c.Category == TaskCategory.QUEUE_NUMBER);
+                Check(tickets.Count == 2 && tickets[0].Keyword == "A038" && tickets[1].Keyword == "B32",
+                    "customer tickets were " + string.Join(",", tickets.ConvertAll(c => c.Keyword).ToArray()));
+                tickets = HotwordSemanticParser.Parse("柜台号码：38\n取餐号：38");
+                Check(tickets.Count == 1 && tickets[0].Keyword == "38", "independent customer was lost");
+                Check(HotwordSemanticParser.Parse("柜台号码：38").Count == 0, "bare counter only");
+            });
             PinyinFuzzyMatcher.LoadPinyinDictionary(Path.Combine(root,"desktop","assets","pinyin_map.txt"));
             foreach(var line in File.ReadAllLines(Path.Combine(root,"shared","testdata","broadcast-changes.tsv"),Encoding.UTF8)) {
                 if(string.IsNullOrWhiteSpace(line) || line.StartsWith("#"))continue;

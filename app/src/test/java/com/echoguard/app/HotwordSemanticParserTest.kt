@@ -86,6 +86,12 @@ class HotwordSemanticParserTest {
 
     private fun keywords(s: String) = HotwordSemanticParser.parse(s).map { it.keyword }
 
+    @Test fun numericCounterLabelsCannotBecomeCustomerTickets() {
+        assertTrue(keywords("窗口号码：３８\n取餐号：Ａ０３８\n窗口号码：Ａ０３８\n取餐号：Ｂ３２") == listOf("A038", "B32"))
+        assertTrue(keywords("柜台号码：38\n取餐号：38") == listOf("38"))
+        assertTrue(keywords("柜台号码：38").isEmpty())
+    }
+
     @Test fun customerLabelSurvivesNearbyCountersAndReversedColumns() {
         for (text in listOf("取餐号 A38、窗口 B32", "取餐号 A38\n窗口：\nB32", "取餐号 Ａ３８ 柜台 Ｂ３２",
             "取餐号 窗口\nA38 B32", "窗口 取餐号\nB32 A38", "取餐号 A38\n去 B32号取餐窗口", "取餐号 A38\n窗口 D27")) {
