@@ -43,7 +43,9 @@ def matrix(group):
 
 def totals(rows, arm):
     values = Counter(row[arm]['result'] for row in rows)
-    return tuple(values[k] for k in ('AUTO', 'REVIEW', 'MISS'))
+    result = tuple(values[k] for k in ('AUTO', 'REVIEW', 'MISS'))
+    check(sum(result) == len(rows), 'Unknown decision')
+    return result
 
 
 def verify_matrix():
@@ -66,7 +68,17 @@ def verify_matrix():
         if group == 'challenge':
             calls = [r for r in matched if r['kind'] in ('call', 'go')]
             old = [r for r in read(folder/'bd7644a.json')['rows'] if r['kind'] in ('call', 'go')]
-            check(len(calls) == 48 and calls == old, 'Letter decisions diverged from baseline')
+            check(len(calls) == 48, 'Missing letter calls')
+            for prior, now in zip(old, calls, strict=True):
+                check((prior['id'], prior['target'], prior['kind'], prior['audio']) ==
+                      (now['id'], now['target'], now['kind'], now['audio']),
+                      'Decoded letter decision diverged from baseline ' + now['id'])
+                # The clean "go to the counter" scripts improved. Actual decoded calls did not.
+                if now['kind'] == 'go':
+                    check((prior['text']['result'], now['text']['result']) == ('REVIEW', 'AUTO'),
+                          'Unexpected clean go transition')
+                else:
+                    check(prior['text'] == now['text'], 'Unexpected clean call transition')
             check(totals(calls, 'audio') == (2, 16, 30), 'Letter results changed')
             for letter in study.LETTERS:
                 subset = [r for r in calls if r['target'].startswith(letter)]
@@ -74,6 +86,8 @@ def verify_matrix():
     check(Counter(r['kind'] for r in total) == EXTRA, 'Wrong exploratory test coverage')
     for kind in EXTRA:
         part = [r for r in total if r['kind'] == kind]
+        for arm in ('text', 'audio'):
+            study.validate_decisions(part, arm)
         print(kind, len(part), 'script', totals(part, 'text'), 'decoded', totals(part, 'audio'))
         if kind in NEGATIVE:
             for r in part:

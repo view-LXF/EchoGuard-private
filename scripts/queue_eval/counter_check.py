@@ -148,6 +148,13 @@ def calculate(folder, group, classes=None, *, assignments=None):
     return dict(**hashes, rows=rows)
 
 
+def validate_decisions(rows, arm):
+    check(all(type(r[arm]['retried']) is bool and isinstance(r[arm]['path'], str) and
+              r[arm]['result'] in ('AUTO', 'REVIEW', 'MISS') and
+              (r[arm]['result'] != 'AUTO' or r[arm]['path'] == 'main') for r in rows),
+          'Invalid decision or secondary escalation')
+
+
 def verify(folder, group, *, verbose=True):
     hashes, _, decoded = inputs(folder, group)
     for revision, expected in REFERENCES[group].items():
@@ -160,10 +167,7 @@ def verify(folder, group, *, verbose=True):
               and len(rows) == SIZES[group][1],
               'Target assignment mismatch')
         for arm in ('text', 'audio'):
-            check(all(type(r[arm]['retried']) is bool and isinstance(r[arm]['path'], str) and
-                      r[arm]['result'] in ('AUTO', 'REVIEW', 'MISS') and
-                      (r[arm]['result'] != 'AUTO' or r[arm]['path'] == 'main') for r in rows),
-                  'Invalid decision or secondary escalation')
+            validate_decisions(rows, arm)
             if verbose:
                 print(revision, arm, Counter((r['kind'], r[arm]['result']) for r in rows))
     return {row['sha256'] for row in decoded.values()}
