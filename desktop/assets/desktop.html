@@ -807,30 +807,40 @@ function captions(){
 
 function approxServerNow(){return Date.now()+serverSkewMs;}
 
+// Share the host's monotonic deadline. Delayed messages must never extend it.
+let elapsedOffset = null;
+function syncElapsed(message){
+  if(!Number.isFinite(message.serverMonoMs))return;
+  const offset=message.serverMonoMs-performance.now();
+  elapsedOffset=elapsedOffset===null?offset:Math.max(elapsedOffset,offset);
+}
+function snapshotRemaining(deadline){
+  if(elapsedOffset===null||!Number.isFinite(deadline))return 0;
+  const ms=deadline-(performance.now()+elapsedOffset);
+  return ms>0&&ms<=15000?ms:0;
+}
 function refreshEventCountdowns(){
-  const now=approxServerNow();
   const playingId=tel.playingEventId||'';
   document.querySelectorAll('#events .event').forEach(card=>{
-    const id=card.dataset.eventId||'', ts=Number(card.dataset.ts||0), cached=card.dataset.cached==='1';
+    const left=card.dataset.cached==='1'?snapshotRemaining(Number(card.dataset.deadline)):0;
+    const playing=left>0&&playingId===card.dataset.eventId;
     const mw=card.querySelector('.mini-wave');
-    const playTag=card.querySelector('.play-tag');
-    if(mw)mw.classList.toggle('playing',cached && playingId===id);
-    if(playTag){
-      playTag.textContent=(cached && playingId===id)?'正在回放':'原声快照';
-      playTag.className='play-tag badge'+(cached && playingId===id?' teal':'');
+    if(mw)mw.classList.toggle('playing',playing);
+    const tag=card.querySelector('.play-tag');
+    if(tag){
+      tag.textContent=left<=0?'音频已过期':playing?'正在回放':'原声快照';
+      tag.className='play-tag badge'+(playing?' teal':'');
     }
-    const fill=card.querySelector('.ttl-fill'), txt=card.querySelector('.ttl-text');
-    if(!fill || !txt)return;
-    if(!cached){fill.style.width='0%';txt.textContent='内存音频已归零擦除';return;}
-    const leftMs=Math.max(0,15000-(now-ts));
-    const sec=Math.ceil(leftMs/1000);
-    fill.style.width=Math.max(0,Math.min(100,(leftMs/15000)*100)).toFixed(1)+'%';
-    txt.textContent=leftMs>0?('15 秒即焚 · '+sec+'s 后擦除'):'即将归零擦除';
+    card.querySelectorAll('[data-replay]').forEach(button=>{button.disabled=left<=0;});
+    const fill=card.querySelector('.ttl-fill'),txt=card.querySelector('.ttl-text');
+    if(fill)fill.style.width=(left/150).toFixed(1)+'%';
+    if(txt)txt.textContent=left>0?'剩余 '+Math.ceil(left/1000)+' 秒可重听':'已停止提供重听';
   });
 }
 
 function state(data){
   st=data;
+  syncElapsed(st);
   if(typeof st.serverNow==='number')serverSkewMs=st.serverNow-Date.now();
   el('error').hidden=!st.error;
   el('errorText').textContent=st.error||'';
@@ -876,7 +886,7 @@ function state(data){
     st.events.forEach(e=>{
       const row=node('div','','event'+(e.level==='FUZZY_SUSPECT'?' fuzzy':''));
       row.dataset.eventId=e.id;
-      row.dataset.ts=String(e.timestamp||0);
+      row.dataset.deadline=String(e.expiresMonoMs||0);
       row.dataset.cached=e.cached?'1':'0';
 
       const head=node('div','','event-head');
@@ -909,7 +919,8 @@ function state(data){
       const actions=node('div','','actions');
       const enhanced=btn('听增强版',()=>send('replay_event',{id:e.id,enhanced:true}));
       const raw=btn('听原声',()=>send('replay_event',{id:e.id,enhanced:false}));
-      enhanced.disabled=raw.disabled=!e.cached;
+      enhanced.dataset.replay=raw.dataset.replay="1";
+      enhanced.disabled=raw.disabled=!e.cached||snapshotRemaining(e.expiresMonoMs)<=0;
       actions.append(enhanced,raw);
       if(e.suggestedKw&&!e.feedback){
         const chg=btn('改绑 '+e.suggestedKw,()=>send('apply_change',{id:e.id}),'primary');
@@ -981,6 +992,7 @@ function state(data){
 
 function telemetry(data){
   tel=data;
+  syncElapsed(tel);
   if(typeof tel.serverNow==='number')serverSkewMs=tel.serverNow-Date.now();
   el('modelState').textContent=tel.modelMsg;
   const dot=el('modelDot');
@@ -1213,13 +1225,23 @@ async function wakeChime(m){
 }
 async function play(m){
   stop();
+  syncElapsed(m);
   const current=token;
+  const limited=m.expiresMonoMs!=null;
+  const expired=()=>{
+    if(current!==token)return true;
+    if(!limited||snapshotRemaining(m.expiresMonoMs)>0)return false;
+    send('audio_finished',{id:m.id,error:''});
+    return true;
+  };
   try{
+    if(expired())return;
     const context=audio();
     await context.resume();
+    if(expired())return;
     const bytes=Uint8Array.from(atob(m.wavB64),c=>c.charCodeAt(0));
     const buffer=await context.decodeAudioData(bytes.buffer);
-    if(current!==token)return;
+    if(expired())return;
     source=context.createBufferSource();
     source.buffer=buffer;
     const pan=context.createStereoPanner();
@@ -1232,7 +1254,8 @@ async function play(m){
       if(toneGain)toneGain.gain.setValueAtTime(.015,context.currentTime);
       send('audio_finished',{id:m.id,error:''});
     };
-    source.start();
+    if(limited)source.start(0,0,Math.min(buffer.duration,snapshotRemaining(m.expiresMonoMs)/1000));
+    else source.start();
   }catch(e){
     if(current===token)send('audio_finished',{id:m.id,error:e.message});
   }

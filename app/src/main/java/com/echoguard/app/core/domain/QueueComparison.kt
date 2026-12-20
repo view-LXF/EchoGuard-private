@@ -41,14 +41,15 @@ data class QueueVerdict(val decision: QueueDecision, val path: String, val attem
 object QueueComparison {
     fun decide(observation: QueueObservation, keyword: String, strict: Boolean,
                retry: Boolean = true, mainOnly: Boolean = false, letterReview: Boolean = false,
-               deliveryRules: Boolean = true, requireCallEvidence: Boolean = true): QueueVerdict {
+               deliveryRules: Boolean = true, requireCallEvidence: Boolean = true,
+                protectBare: Boolean = true): QueueVerdict {
         val task = WatchTask("trial", keyword, TaskCategory.QUEUE_NUMBER, createdAtMs = 0, expiresAtMs = null)
         val tasks = listOf(task)
         val primary = observation.primary
         val original = QueueNumberMatcher.match(primary, task)
         val first = when {
             !strict -> original
-            deliveryRules -> original?.let { QueueDelivery.assess(it, requireCallEvidence) }
+            deliveryRules -> original?.let { QueueDelivery.assess(it, requireCallEvidence, protectBare) }
             else -> original?.let(QueueGuard::primary)
         }
         if (first != null) return QueueVerdict(
@@ -58,7 +59,7 @@ object QueueComparison {
         )
         if (mainOnly) return QueueVerdict(QueueDecision.MISS, "none")
         val dialect = DialectReviewPolicy.choose(primary, observation.dialect, tasks, 0,
-            strictQueue = strict, deliveryRules = deliveryRules)
+            strictQueue = strict, deliveryRules = deliveryRules, protectBare = protectBare)
         if (dialect != null) return QueueVerdict(QueueDecision.REVIEW, "dialect")
         if (deliveryRules && strict && QueueDelivery.skipNoise(primary, tasks, 0, letterReview))
             return QueueVerdict(QueueDecision.MISS, "other")
@@ -68,7 +69,7 @@ object QueueComparison {
             { if (it) observation.fixedClean else observation.fixed },
             if (retry) ({ attempted = true; observation.retry }) else null
         )
-        val result = NoiseReviewPipeline.decide(primary, tasks, 0, strict, observation.dialect, inputs, letterReview, deliveryRules)
+        val result = NoiseReviewPipeline.decide(primary, tasks, 0, strict, observation.dialect, inputs, letterReview, deliveryRules, protectBare)
         if (result.match != null) return QueueVerdict(QueueDecision.REVIEW, result.path, attempted)
         val reason = when {
             !strict -> "none"

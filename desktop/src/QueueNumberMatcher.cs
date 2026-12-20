@@ -36,6 +36,32 @@ namespace EchoGuardDesktop
             {"歪","Y"},{"贼","Z"}
         };
         static readonly Regex DestinationAfter = new Regex(@"^(?:号|个)?\s*(?:窗口|柜台|柜才|诊室|科室|餐台|餐才|收银台|吧台|桌|楼|层|通道|出口|入口)");
+        const string ServiceAction = @"(?:取餐|拿餐|领餐|拎餐|攞餐|取茶|取饮|取药|领药|抓药|抽血|缴费|取件|拿件|取号|就诊|候诊|进诊|办理)";
+        static readonly Regex QueueMarker = new Regex(@"^(?:[号好][\s，,、：:]*)+");
+        static readonly Regex BareQueueLead = new Regex(@"(?:^|请|第|轮到|叫号|排号|取餐号|下一位|下一个|现在)[\s，,：:]*(?:[是为][\s，,：:]*)?$");
+        static readonly Regex DirectNumericLead = new Regex(
+            @"(?:^|请|轮到|叫到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|排队号码|取餐号码)(?:是|为)?)[，,、：:]*$");
+        const string Customer = @"(?:顾客|旅客|乘客|患者|客人|先生|女士)";
+        const string PreviousCustomer = @"号" + Customer + @"?[，,。；;、]*(?:更正为|改为|应为)[，,、：:]*请?";
+        static readonly Regex CorrectedLead = new Regex(@"[0-9零〇幺一二两三四五六七八九十百千万]" + PreviousCustomer + "$");
+        static string CorrectionPrefix()
+        {
+            var names = new List<string> { "[A-Za-zＡ-Ｚａ-ｚ]", "第" };
+            for (int i = 0; i < Aliases.GetLength(0); ++i) names.Add(Regex.Escape(Aliases[i, 0]));
+            return "(?:" + String.Join("|", names.ToArray()) + ")?";
+        }
+        static readonly Regex CorrectedTail = new Regex("^" + PreviousCustomer + CorrectionPrefix() +
+            @"[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}号(?:" + Customer + @"|[，,。！？!?]*$|[，,。；;、]*(?:更正为|改为|应为))");
+        static readonly Regex SpacedLetter = new Regex(@"(?<=[A-Za-z])[\s·•・.‐–—-]+(?=[0-9零〇幺一二两三四五六七八九十百千万])");
+        static readonly Regex Spaces = new Regex(@"\s+");
+        static readonly Regex Direction = new Regex(@"(?:(?<!轮)到|去|至|前往)$");
+        static readonly Regex CounterAction = new Regex(@"^号?(?:" + ServiceAction + @"|领取|挂号)\s*");
+        static readonly Regex CounterTail = new Regex(@"^(?:窗口|窗$|柜|口)");
+        static readonly Regex NamedCounter = new Regex(@"^[号好]\s*((?:[\u4e00-\u9fff]\s*){0,4}?)(?:窗\s*口|柜\s*台)");
+        static readonly Regex CustomerRole = new Regex(@"顾客|客人|旅客|乘客|患者|先生|女士|移步|请");
+        static readonly Regex ServiceNoun = new Regex(@"报到|挂号|取号");
+        static readonly Regex OutgoingDirection = new Regex(@"[到来去往至在号]");
+        static readonly Regex CompleteCall = new Regex(@"^号(?:[\s，。！？、,.!?]*$|患者|客人|乘客|先生|女士|领取|前往|去\s*(?:窗\s*口|柜\s*台))");
         static readonly Regex CasualAfter = new Regex(@"^(?:会儿|会|下|点钟|点|起|般|直|定|样|边|旁|同|共|次|个|位|名|人|碗|份|杯|分钟|秒|小时|天|岁|元|块|毛|角|斤|米|公里|千米|年|月|日|钱)");
         static readonly Regex MetricUnitAfter = new Regex(@"^(?:岁|元|块|毛|角|斤|米|公里|千米|年|月|日|点钟|分钟|秒|小时|度|摄氏度|华氏度|折|倍|分贝|升|毫升|瓦|千瓦|伏|安|公斤|克|厘米|毫米|%)");
         static readonly Regex CasualBeforeOne = new Regex(@"(?:万|唯|统|单|专|逐)$");
@@ -57,16 +83,19 @@ namespace EchoGuardDesktop
         static readonly Regex HomophoneLetterEBeforeTens = new Regex(@"(^|请|号牌|排号|取餐号|就诊号|办理号|至|到|去)一(?=[二三四五六七八九]十[一二三四五六七八九]?(?:号|好(?:顾客|请|到|取|$)|顾客|检票|登机))");
         static readonly Regex CompactNumberSpace = new Regex(@"([0-9零〇幺一二两三四五六七八九十百千万陵灵玲凌铃林淋邻洞拐])\s+(?=[0-9零〇幺一二两三四五六七八九十百千万陵灵玲凌铃林淋邻洞拐淋巴零巴])");
         static readonly Regex SpokenGoodAsNumber = new Regex(@"^好(?=(?:顾客|请|到|取|就|旅|办|$))");
-        static readonly Regex ClosedNumberTail = new Regex(@"^(?:号|检票|登机|顾客|旅客|取餐|拿餐|领餐|拎餐|攞餐|取茶|取饮|取药|领药|抓药|抽血|缴费|取件|拿件|取号|就诊|候诊|进诊|办理|请到|到|开始|候车)");
-        static readonly Regex ClosedBareNumberTail = new Regex(@"^(?:号(?:顾客|旅客|请|到|取餐|拿餐|领餐|拎餐|攞餐|取茶|取饮|取药|领药|抓药|抽血|缴费|取件|拿件|取号|就诊|候诊|进诊|办理)|顾客|旅客|取餐|拿餐|领餐|拎餐|攞餐|取茶|取饮|取药|领药|抓药|抽血|缴费|取件|拿件|取号|就诊|候诊|进诊|办理)");
+        static readonly Regex ClosedNumberTail = new Regex(@"^(?:号|检票|登机|顾客|旅客|" + ServiceAction + @"|请到|到|开始|候车)");
+        static readonly Regex ClosedBareNumberTail = new Regex(@"^(?:号(?:顾客|旅客|请|到|" + ServiceAction + @")|顾客|旅客|" + ServiceAction + @")");
         public sealed class Number
         {
             public string Prefix, Digits, Suffix;
             public bool IsDestinationContext, IsCasualContext;
             public bool IsRightBoundaryClosed;
+            internal bool DirectLead, OrdinalLead, Withdrawn;
+            internal bool IsQueuePlace, IsDirectedFragment, HasCallAction, HasCallEvidence, IsBareCall, HasUnparsedEnding;
             public bool IsContextualNonIdentifier(WatchTask task)
             {
-                return IsCasualContext || (IsDestinationContext && task.Category != TaskCategory.STATION_GATE);
+                return IsCasualContext || (IsDestinationContext && task.Category != TaskCategory.STATION_GATE) ||
+                    (task.Category == TaskCategory.QUEUE_NUMBER && IsQueuePlace);
             }
         }
         static Match GetTarget(WatchTask task)
@@ -75,18 +104,22 @@ namespace EchoGuardDesktop
             return Target.Match(value.Replace(" ", "").Replace("-", ""));
         }
         public static bool CanHandle(WatchTask task) { return task.Category != TaskCategory.PERSONAL_NAME && GetTarget(task).Success; }
-        static string MatchSpokenLetterPrefix(string before)
+        static string MatchSpokenLetterPrefix(string before, out int length)
         {
+            length = 0;
             for (int i = 0; i < Aliases.GetLength(0); i++)
             {
                 string key = Aliases[i, 0];
                 if (!before.EndsWith(key, StringComparison.Ordinal)) continue;
+                length = key.Length;
                 string val = Aliases[i, 1];
                 string rem = before.Substring(0, before.Length - key.Length);
                 for (int j = 0; j < Aliases.GetLength(0); j++)
                 {
-                    if (rem.EndsWith(Aliases[j, 0], StringComparison.Ordinal))
+                    if (rem.EndsWith(Aliases[j, 0], StringComparison.Ordinal)) {
+                        length += Aliases[j, 0].Length;
                         return Aliases[j, 1] + val;
+                    }
                 }
                 return val;
             }
@@ -142,8 +175,13 @@ namespace EchoGuardDesktop
                 string prefix = Regex.Match(before, "[A-Za-z]+$").Value.ToUpperInvariant();
                 string suffix = Regex.Match(after, "^[A-Za-z]+").Value.ToUpperInvariant();
                 int suffixLength = suffix.Length;
-                if (prefix.Length == 0) prefix = MatchSpokenLetterPrefix(before);
-                if (prefix.Length == 0) prefix = MatchContextualDePrefix(before, trimmedAfter);
+                int prefixLength = prefix.Length;
+                if (prefix.Length == 0) prefix = MatchSpokenLetterPrefix(before, out prefixLength);
+                if (prefix.Length == 0) {
+                    prefix = MatchContextualDePrefix(before, trimmedAfter);
+                    prefixLength = prefix.Length;
+                }
+                bool directed = Direction.IsMatch(before.Substring(0, before.Length - prefixLength).TrimEnd());
                 if (suffix.Length == 0)
                     for (int i = 0; i < Aliases.GetLength(0); i++)
                         if (after.StartsWith(Aliases[i,0], StringComparison.Ordinal)) { suffix = Aliases[i,1]; suffixLength = Aliases[i,0].Length; break; }
@@ -154,26 +192,65 @@ namespace EchoGuardDesktop
                     before.EndsWith("百分之", StringComparison.Ordinal)) && !afterUnitView.StartsWith("号", StringComparison.Ordinal);
                 if (!isCasual && prefix.Length == 0 && suffix.Length == 0)
                 {
-                    isDestination = DestinationAfter.IsMatch(afterUnitView) || (Regex.IsMatch(before, "(?:到|去|至)$") && afterUnitView.StartsWith("号", StringComparison.Ordinal));
+                    isDestination = DestinationAfter.IsMatch(afterUnitView) || (directed && afterUnitView.StartsWith("号", StringComparison.Ordinal));
                     if (!isDestination && !Regex.IsMatch(run.Value, "[0-9]") && !afterUnitView.StartsWith("号", StringComparison.Ordinal))
                         isCasual = CasualAfter.IsMatch(afterUnitView) || (run.Value == "一" && CasualBeforeOne.IsMatch(before));
                 }
                 string tail = SpokenGoodAsNumber.Replace(after.Substring(suffixLength).TrimStart(' ', '\t'), "号");
-                result.Add(new Number { Prefix = prefix, Digits = digits, Suffix = suffix, IsDestinationContext = isDestination, IsCasualContext = isCasual,
+                // “请A38号取餐”也可能接“窗口”。方向词只归属于紧跟它的那个号码。
+                string queueTail = QueueMarker.Replace(tail, "号");
+                Match counter = CounterAction.Match(queueTail);
+                Match named = NamedCounter.Match(queueTail);
+                string label = Regex.Replace(named.Groups[1].Value, @"\s+", "");
+                bool serviceWindow = named.Success && !(tail.StartsWith("好",StringComparison.Ordinal) && label.Length==1)
+                    && !CustomerRole.IsMatch(label) && (directed || !OutgoingDirection.IsMatch(ServiceNoun.Replace(label,"")));
+                bool place = DestinationAfter.IsMatch(queueTail) || queueTail == "号窗" || serviceWindow ||
+                    (counter.Success && (directed || CounterTail.IsMatch(queueTail.Substring(counter.Length))));
+                bool action = ClosedBareNumberTail.IsMatch(queueTail);
+                bool inferredD = prefix == "D" && (before.EndsWith("的",StringComparison.Ordinal) || before.EndsWith("地",StringComparison.Ordinal));
+                string lead = prefix.Length == 0 ? Spaces.Replace(before, "") : "";
+                result.Add(new Number {
+                    DirectLead = prefix.Length == 0 && (DirectNumericLead.IsMatch(lead) ||
+                        (lead.Contains("为") && CorrectedLead.IsMatch(lead))),
+                    OrdinalLead = prefix.Length == 0 && lead.EndsWith("第", StringComparison.Ordinal),
+                    Withdrawn = tail.Contains("为") && CorrectedTail.IsMatch(Spaces.Replace(tail, "")),
+                    Prefix = prefix, Digits = digits, Suffix = suffix, IsDestinationContext = isDestination, IsCasualContext = isCasual,
+                    IsQueuePlace = place, IsDirectedFragment = directed && Regex.IsMatch(queueTail, @"^号?[\s，。！？、,.!?]*$"),
+                    IsBareCall = prefix.Length == 0 && suffix.Length == 0 && BareQueueLead.IsMatch(before) &&
+                        (action || queueTail.StartsWith("号", StringComparison.Ordinal)),
+                    HasUnparsedEnding = run.Value.EndsWith("百", StringComparison.Ordinal) &&
+                        Regex.IsMatch(trimmedAfter, @"^领\s*悟"),
+                    HasCallAction = action && !counter.Success && !inferredD,
+                    HasCallEvidence = !inferredD && (action || CompleteCall.IsMatch(queueTail)),
                     IsRightBoundaryClosed = (prefix.Length == 0 && suffix.Length == 0 ? ClosedBareNumberTail : ClosedNumberTail).IsMatch(tail) });
             }
             return result;
         }
         public static bool HasClosedTargetBoundary(string text, WatchTask task)
         {
+            return HasClosedTargetBoundary(text, task, false);
+        }
+        internal static bool HasClosedTargetBoundary(string text, WatchTask task, bool requireCallAction)
+        {
+            return HasClosedTargetBoundary(text, task, requireCallAction, requireCallAction);
+        }
+        internal static bool HasClosedTargetBoundary(string text, WatchTask task, bool requireCallAction, bool strictQueue)
+        {
             Match target = GetTarget(task);
             if (!target.Success || !CanHandle(task)) return false;
             foreach (Number number in Extract(text))
-                if (IsClosedExact(number, task, target)) return true;
+                if (IsClosedExact(number, task, target, strictQueue) &&
+                    (!requireCallAction || task.Category != TaskCategory.QUEUE_NUMBER ||
+                        (number.HasCallAction && !number.Withdrawn && (number.Prefix.Length != 0 ||
+                            number.DirectLead || StrictQueueTarget(task) == null)))) return true;
             return false;
         }
         /// <summary>要求同一句话中存在两个互不重叠的完整目标识别串，防止将单个模糊叫号误拆分为两个任务。</summary>
         public static bool HasDistinctClosedTargets(string text, WatchTask first, WatchTask second)
+        {
+            return HasDistinctClosedTargets(text, first, second, false);
+        }
+        internal static bool HasDistinctClosedTargets(string text, WatchTask first, WatchTask second, bool strictQueue)
         {
             if (!CanHandle(first) || !CanHandle(second)) return false;
             Match firstTarget = GetTarget(first);
@@ -182,19 +259,23 @@ namespace EchoGuardDesktop
             List<Number> candidates = Extract(text);
             for (int i = 0; i < candidates.Count; i++)
             {
-                if (!IsClosedExact(candidates[i], first, firstTarget)) continue;
+                if (!IsClosedExact(candidates[i], first, firstTarget, strictQueue)) continue;
                 for (int j = 0; j < candidates.Count; j++)
                 {
-                    if (i != j && IsClosedExact(candidates[j], second, secondTarget)) return true;
+                    if (i != j && IsClosedExact(candidates[j], second, secondTarget, strictQueue)) return true;
                 }
             }
             return false;
         }
-        static bool IsClosedExact(Number number, WatchTask task, Match target)
+        static bool IsClosedExact(Number number, WatchTask task, Match target, bool strictQueue)
         {
-            return !number.IsContextualNonIdentifier(task) && number.IsRightBoundaryClosed &&
+            return !number.IsContextualNonIdentifier(task) &&
+                (number.IsRightBoundaryClosed || (task.Category == TaskCategory.QUEUE_NUMBER && number.HasCallAction)) &&
                 number.Prefix == target.Groups[1].Value.ToUpperInvariant() &&
-                DigitsEquivalent(number.Digits, target.Groups[2].Value) &&
+                // A sibling call without the leading zero cannot provide this ticket's boundary.
+                (strictQueue && StrictQueueTarget(task) != null
+                    ? number.Digits == target.Groups[2].Value
+                    : DigitsEquivalent(number.Digits, target.Groups[2].Value)) &&
                 number.Suffix == target.Groups[3].Value.ToUpperInvariant();
         }
         public static bool HasConflictingNumber(string text, WatchTask task)
@@ -214,13 +295,180 @@ namespace EchoGuardDesktop
             return spokenPrefix.Length == 2 && targetDigitsLength >= 3 &&
                 (targetPrefix[0] == spokenPrefix[0] || targetPrefix[1] == spokenPrefix[1]);
         }
+        // “请38号顾客到A38号柜台” contains a perfect A38, but only as a destination.
+        // A separate exact customer mention in the same sentence still takes precedence.
+        static bool OnlyNamesPlace(List<Number> numbers, WatchTask task, string prefix, string digits, string suffix)
+        {
+            if (task.Category != TaskCategory.QUEUE_NUMBER) return false;
+            bool place = false;
+            foreach (Number n in numbers) {
+                if (n.Prefix != prefix || n.Suffix != suffix || !DigitsEquivalent(n.Digits, digits)) continue;
+                if (n.IsQueuePlace) place = true;
+                else if (!n.IsContextualNonIdentifier(task) && (n.IsRightBoundaryClosed || n.HasCallEvidence)) return false;
+            }
+            return place;
+        }
+        internal static bool OnlyNamesPlace(string text, WatchTask task)
+        {
+            if (task.Category != TaskCategory.QUEUE_NUMBER || string.IsNullOrEmpty(text)) return false;
+            Match t = GetTarget(task);
+            return t.Success && OnlyNamesPlace(Extract(text), task, t.Groups[1].Value.ToUpperInvariant(),
+                t.Groups[2].Value, t.Groups[3].Value.ToUpperInvariant());
+        }
+
+        static Match StrictQueueTarget(WatchTask task)
+        {
+            if (task.Category != TaskCategory.QUEUE_NUMBER) return null;
+            Match target = GetTarget(task);
+            if (!target.Success || target.Groups[1].Length > 1 || target.Groups[2].Length < 2 ||
+                target.Groups[3].Length != 0) return null;
+            return target;
+        }
+
+        internal static string StrictQueueDigits(WatchTask task)
+        {
+            var target = StrictQueueTarget(task);
+            return target == null ? null : target.Groups[2].Value;
+        }
+
+        // Do not add 领悟 to the normal number parser. Outside this whole utterance
+        // it is an ordinary word. In particular 二十领悟 must never become 25.
+        // Decode a spoken prefix before looking at any tasks. No missing letters.
+        static readonly Regex CustomerHundreds = new Regex(
+            @"\A[请情](?<letter>[A-Za-z]|比|艾尺)" +
+            @"(?<number>[一二两三四五六七八九]百(?:领悟|零五)|[1-9]05)[号好](?:顾客|客人|旅客|患者)" +
+            @"(?:请?(?:到|来|去|前往)?(?:前台|柜台|窗口)?(?:聚餐|" + ServiceAction + @"))?[。！.!]?\z");
+
+        static string CustomerHundredsCode(string text, bool requireUnclear)
+        {
+            if (string.IsNullOrWhiteSpace(text) ||
+                (requireUnclear && text.IndexOf('悟') < 0)) return null;
+            var match = CustomerHundreds.Match(Regex.Replace(text, @"\s+", ""));
+            if (!match.Success) return null;
+            string letter = match.Groups["letter"].Value;
+            // Broad aliases such as 啊, 医 and 弟 are too weak for this extra recovery.
+            if (letter == "比") letter = "B";
+            if (letter == "艾尺") letter = "H";
+            string digits = ParseChineseNumber(match.Groups["number"].Value.Replace("领悟", "零五"));
+            return digits == null ? null : letter.ToUpperInvariant() + digits;
+        }
+
+        // Only the denoised review path may ask for confirmation. These are two
+        // readings of one utterance by the same recognizer, not independent votes.
+        internal static PinyinFuzzyMatcher.MatchResult ReviewHundreds(
+            string primary, string denoised, IList<WatchTask> tasks, long now)
+        {
+            string code = CustomerHundredsCode(primary, true);
+            if (code == null || code != CustomerHundredsCode(denoised, false)) return null;
+            string letter = code.Substring(0, 1), digitsOnly = code.Substring(1);
+            string shorter = digitsOnly.Substring(0, 1) + "00";
+            WatchTask selected = null;
+            foreach (var task in tasks)
+            {
+                if (!task.IsActive || task.IsExpired(now)) continue;
+                var target = StrictQueueTarget(task);
+                if (target == null) continue;
+                string prefix = target.Groups[1].Value.ToUpperInvariant(), digits = target.Groups[2].Value;
+                if (prefix + digits == code)
+                {
+                    if (selected != null) return null;
+                    selected = task;
+                }
+                else if ((prefix.Length == 0 || prefix == letter) &&
+                         (digits.TrimStart('0') == digitsOnly || digits.TrimStart('0') == shorter))
+                    return null; // competing ticket or the truncated hundreds reading
+            }
+            if (selected == null) return null;
+            float score = Math.Min(.75f, selected.HighThreshold - .01f);
+            if (score < selected.FuzzyThreshold) return null;
+            return new PinyinFuzzyMatcher.MatchResult { Task = selected, MatchedSnippet = denoised,
+                Confidence = score, Level = MatchLevel.FUZZY_SUSPECT };
+        }
+
+        // Keep the legacy recognizer scores for replays. Live queue dispatch needs the
+        // complete unprompted ticket before it can even ask the listener to confirm.
+        internal static PinyinFuzzyMatcher.MatchResult LiveQueue(PinyinFuzzyMatcher.MatchResult match)
+        {
+            if (match == null) return null;
+            WatchTask task = match.Task;
+            Match t = StrictQueueTarget(task);
+            if (t == null) return match;
+            string prefix = t.Groups[1].Value.ToUpperInvariant();
+            bool found = false;
+            foreach (Number n in Extract(match.MatchedSnippet ?? "")) {
+                if (n.HasUnparsedEnding || n.IsContextualNonIdentifier(task) || n.Prefix != prefix || n.Suffix.Length != 0 ||
+                    n.Digits != t.Groups[2].Value) continue;
+                if (n.Withdrawn || (prefix.Length == 0 && !n.DirectLead && !n.OrdinalLead)) continue;
+                if (n.HasCallEvidence && !n.IsDirectedFragment && (prefix.Length != 0 || n.DirectLead)) return match;
+                found = true;
+            }
+            if (!found) return null;
+            float score = Math.Min(match.Confidence, Math.Min(.80f, task.HighThreshold - .01f));
+            if (score < task.FuzzyThreshold) return null;
+            return new PinyinFuzzyMatcher.MatchResult { Task=task, MatchedSnippet=match.MatchedSnippet,
+                Confidence=score, Level=MatchLevel.FUZZY_SUSPECT };
+        }
+
+        static bool ReviewableCall(Number n, WatchTask task)
+        {
+            return !n.IsContextualNonIdentifier(task) && !n.IsDirectedFragment &&
+                (n.IsRightBoundaryClosed || n.HasCallEvidence);
+        }
+
+        internal static bool AcceptsAlternative(string text, WatchTask task, bool strictQueue)
+        {
+            if (!strictQueue || StrictQueueTarget(task) == null) return HasClosedTargetBoundary(text, task);
+            return AcceptsQueueReview("", text, task);
+        }
+
+        // Secondary decoders may request a manual check, but cannot supply a missing
+        // letter from the watch list or turn an explicit "第38号" into "D38".
+        internal static bool AcceptsQueueReview(string primary, string reviewed, WatchTask task, bool consensus = false)
+        {
+            Match target = StrictQueueTarget(task);
+            if (target == null) return true;
+            string prefix = target.Groups[1].Value.ToUpperInvariant(), digits = target.Groups[2].Value;
+            Predicate<Number> complete = n => !n.Withdrawn && ReviewableCall(n, task) && n.Prefix == prefix &&
+                (prefix.Length != 0 || n.DirectLead || n.OrdinalLead) &&
+                n.Digits == digits && n.Suffix.Length == 0;
+            if (!Extract(reviewed).Exists(complete)) return false;
+            if (string.IsNullOrWhiteSpace(primary)) return true;
+
+            // An independent complete call in the same sentence takes precedence.
+            var spoken = Extract(primary);
+            if (spoken.Exists(complete)) return true;
+            if (spoken.Exists(n => n.Withdrawn && n.Prefix == prefix && n.Digits == digits)) return false;
+            if (prefix.Length == 0) {
+                // Compatibility folding may veto a review. It never creates a positive match.
+                string folded = SpacedLetter.Replace(primary.Normalize(System.Text.NormalizationForm.FormKC), "");
+                var vetoes = folded == primary ? spoken : Extract(folded);
+                if (vetoes.Exists(n => n.Digits == digits && (n.Prefix.Length != 0 ||
+                    n.Suffix.Length != 0 || n.IsQueuePlace))) return false;
+            }
+            // Protect a truncated X200 even outside the much narrower X205 recovery grammar.
+            if (spoken.Exists(n => n.HasUnparsedEnding && n.Prefix == prefix && n.Digits == digits)) return false;
+            if (OnlyNamesPlace(spoken, task, prefix, digits, "")) return false;
+            if (consensus && HasConflictingIdentifier(primary, task)) return false;
+            foreach (var n in spoken) {
+                // "第38号" conflicts with D38 even if the action that follows is unknown.
+                // A floor or window by itself is not a competing call.
+                if (prefix.Length != 0 && n.IsBareCall && !n.IsContextualNonIdentifier(task)) return false;
+                // A truncated primary such as B205 is not evidence for B0205.
+                if (!n.IsContextualNonIdentifier(task) && n.Prefix == prefix && n.Digits != digits &&
+                    DigitsEquivalent(n.Digits, digits)) return false;
+            }
+            return true;
+        }
+
         public static bool HasConflictingIdentifier(string text, WatchTask task)
         {
             Match t = GetTarget(task);
             if (!t.Success) return false;
             string prefix = t.Groups[1].Value.ToUpperInvariant(), digits = t.Groups[2].Value, suffix = t.Groups[3].Value.ToUpperInvariant();
+            var numbers = Extract(text);
+            if (OnlyNamesPlace(numbers, task, prefix, digits, suffix)) return true;
             bool hasCandidate = false;
-            foreach (Number n in Extract(text))
+            foreach (Number n in numbers)
             {
                 if (n.IsContextualNonIdentifier(task)) continue;
                 hasCandidate = true;
@@ -234,8 +482,10 @@ namespace EchoGuardDesktop
             Match t = GetTarget(task);
             if (!t.Success) return null;
             string prefix = t.Groups[1].Value.ToUpperInvariant(), digits = t.Groups[2].Value, suffix = t.Groups[3].Value.ToUpperInvariant();
+            var numbers = Extract(text);
+            if (OnlyNamesPlace(numbers, task, prefix, digits, suffix)) return null;
             PinyinFuzzyMatcher.MatchResult best = null;
-            foreach (Number n in Extract(text))
+            foreach (Number n in numbers)
             {
                 if (n.IsContextualNonIdentifier(task)) continue;
                 if ((n.Prefix.Length > 0 && n.Prefix != prefix && !IsPartialTwoLetterPrefix(n.Prefix, prefix, digits.Length)) || (n.Suffix.Length > 0 && n.Suffix != suffix)) continue;
@@ -249,6 +499,8 @@ namespace EchoGuardDesktop
                     if (different != 1) continue;
                     score = .75f;
                 }
+                if (task.Category == TaskCategory.QUEUE_NUMBER && n.IsDirectedFragment)
+                    score = Math.Min(score, Math.Min(.80f, task.HighThreshold - .01f));
                 if (score < task.FuzzyThreshold) continue;
                 if (best == null || score > best.Confidence) best = new PinyinFuzzyMatcher.MatchResult {
                     Task = task, Confidence = score, MatchedSnippet = text.Trim(),

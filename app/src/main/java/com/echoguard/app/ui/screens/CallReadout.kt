@@ -20,6 +20,7 @@ import com.echoguard.app.core.domain.QueueClues
 import com.echoguard.app.ui.components.echoControlShape
 import com.echoguard.app.ui.theme.EchoTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -56,11 +57,16 @@ internal fun CallReadout(ready: Boolean, onRead: suspend () -> QueueClues) {
             if (job == null) {
                 TextButton(
                     onClick = {
-                        job = scope.launch {
+                        if (job != null) return@TextButton
+                        val tapped = SystemClock.elapsedRealtime()
+                        // Install the handle before starting. Even a synchronous completion
+                        // or cancellation must not leave the card in the busy state.
+                        val request = scope.launch(start = CoroutineStart.LAZY) {
                             try {
+                                if (SystemClock.elapsedRealtime() - tapped >= QueueClues.LIFETIME_MS) return@launch
                                 val value = onRead()
                                 ensureActive()
-                                val remaining = value.remainingMs(SystemClock.elapsedRealtime())
+                                val remaining = value.remainingMs(SystemClock.elapsedRealtime(), tapped)
                                 if (remaining > 0) {
                                     result = value
                                     delay(remaining)
@@ -68,14 +74,22 @@ internal fun CallReadout(ready: Boolean, onRead: suspend () -> QueueClues) {
                             } catch (cancelled: CancellationException) {
                                 throw cancelled
                             } catch (_: Exception) {
-                                failed = true
-                                delay(5_000)
+                                ensureActive()
+                                val left = QueueClues.LIFETIME_MS - (SystemClock.elapsedRealtime() - tapped)
+                                if (left > 0) {
+                                    failed = true
+                                    delay(minOf(5_000L, left))
+                                }
+                            } finally {
+                                if (job === coroutineContext[Job]) {
+                                    result = null
+                                    failed = false
+                                    job = null
+                                }
                             }
-                            ensureActive()
-                            result = null
-                            failed = false
-                            job = null
                         }
+                        job = request
+                        request.start()
                     },
                     enabled = ready,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -87,7 +101,8 @@ internal fun CallReadout(ready: Boolean, onRead: suspend () -> QueueClues) {
                         fontSize = if (elder) 19.sp else 16.sp,
                         color = if (ready) colors.textPrimary else colors.textSecondary, fontWeight = FontWeight.Bold)
                 }
-                Text("取最近 5 秒，停顿时最多取 7 秒。可能包含前一位的号码，不播放声音。",
+                Text(if (ready) "取最近 5 秒，停顿时最多取 7 秒。可能包含前一位的号码，不播放声音。"
+                     else "请等待模型就绪并收到至少半秒声音。演示时暂不可用。",
                     color = colors.textSecondary, fontSize = if (elder) 15.sp else 12.sp)
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {

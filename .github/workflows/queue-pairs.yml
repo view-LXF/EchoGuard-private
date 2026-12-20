@@ -1,0 +1,97 @@
+name: Queue paired regression
+on:
+  push:
+    branches:
+      - fix/queue-reliability
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    if: contains(github.event.head_commit.message, '[queue-ci]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      PYTHONUTF8: '1'
+    steps:
+      - name: Check out both historical comparisons
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check paired manifests and offline reporting
+        run: |
+          python3 -m unittest discover -s scripts/queue_eval
+          python3 -m unittest discover -s docs -p test_validation.py
+      - name: Replay Windows decision code under Mono
+        run: |
+          if ! command -v mcs || ! command -v mono || ! test -e /usr/lib/mono/4.5/System.Web.Extensions.dll; then
+            sudo apt-get -qq update
+            sudo apt-get -qq install -y --no-install-recommends mono-mcs mono-runtime libmono-system-web-extensions4.0-cil
+          fi
+          bash scripts/queue_eval/ci_windows_rules.sh
+      - name: Run Kotlin tests and recompute archived decisions
+        if: ${{ !cancelled() }}
+        run: bash scripts/queue_eval/ci_jvm.sh
+
+  desktop:
+    if: contains(github.event.head_commit.message, '[desktop-ci]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out desktop sources
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compile with pinned managed references and run the core suite
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends mono-mcs mono-runtime \
+            libmono-system-web-extensions4.0-cil libmono-system-windows-forms4.0-cil \
+            libmono-system-io-compression-filesystem4.0-cil
+          bash scripts/queue_eval/ci_desktop.sh
+
+  android:
+    if: contains(github.event.head_commit.message, '[android-ci]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out only the current source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify the exact Sherpa dependency from the original validation
+        run: |
+          aar=app/libs/sherpa-onnx-2.0.2.aar
+          digest=6420cfb86c2ef8462dadd77b2202b7430487bdfb2bc715e9ce2864871209a80e
+          grep -Fq "$digest" docs/latest-validation.json
+          test ! -e "$aar"
+          curl --fail --silent --show-error --location --retry 2 --max-time 90 \
+            'https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.2/sherpa-onnx-2.0.2.aar' \
+            -o "$aar"
+          echo "$digest  $aar" | sha256sum --check
+      - name: Compile the phone app and run host tests without speech models
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          bash gradlew --no-daemon --max-workers=2 :app:compileDebugKotlin
+          bash gradlew --no-daemon --max-workers=2 -PnationalInstall=true :app:testDebugUnitTest :wear:test
+      - name: Count each module and variant without uploading test artifacts
+        if: ${{ !cancelled() }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          for module, variants in [('app', 1), ('wear', 4)]:
+              dirs = sorted(Path(module, 'build/test-results').glob('test*UnitTest'))
+              if len(dirs) != variants:
+                  raise ValueError(f'Expected {variants} test result directories for {module}')
+              for path in dirs:
+                  suites = [ET.parse(f).getroot() for f in path.glob('TEST-*.xml')]
+                  nums = {k: sum(int(s.get(k, 0)) for s in suites) for k in ('tests', 'failures', 'errors', 'skipped')}
+                  print(path, nums)
+                  if not nums['tests'] or nums['errors'] or nums['failures']:
+                      raise ValueError(f'Missing or failing tests in {path}')
+          PY

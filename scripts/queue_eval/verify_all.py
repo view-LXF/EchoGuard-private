@@ -15,6 +15,7 @@ import emulator
 import shared_display
 import back_to_back
 import recall_window
+import counter_check
 
 DATA = ROOT / 'docs/experiments'
 HERE = Path(__file__).resolve().parent
@@ -63,6 +64,8 @@ def read_checks():
     back_to_back.audit(read(manual/'two-calls.json'))
     recall_window.audit(read(manual/'adaptive.json'))
     print('PASS  manual readings, tap timing, two-call and de-identified speech counts', flush=True)
+    counter_check.verify_all()
+    print('PASS  292 unique synthetic WAV links, models, policy snapshots and 168 + 150 + 174 assignments', flush=True)
 
 
 def kotlin_checks(source):
@@ -100,6 +103,9 @@ def kotlin_checks(source):
         compare('score',v/'frozen-score.json','--observations',v/'observations.json','--manifest',v/'roles.json')
         compare('delivery',v/'delivery.json','--roles')
         compare('delivery',v/'current.json','--current')
+        compare('counter_check', counter_check.DATA/'initial/current.json')
+        compare('counter_check', counter_check.DATA/'followup/current.json', '--followup')
+        compare('counter_check', counter_check.DATA/'challenge/current.json', '--challenge')
         c=DATA/'recall'
         compare('shared_display',c/'shared.json','--readings',c/'readings.json')
         back_to_back.audit(read(c/'two-calls.json'),True)
@@ -119,3 +125,4 @@ if __name__=='__main__':
     if args.kotlin:
         bundled=ROOT/'comparison/6254cf4'
         kotlin_checks(args.source or (bundled if bundled.is_dir() else None))
+        run([sys.executable, '-B', '-X', 'utf8', HERE/'mixed_regression.py'], cwd=ROOT, check=True)

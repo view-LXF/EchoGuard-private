@@ -27,6 +27,38 @@ class CircularAudioBuffer(
     private var writeIndex: Int = 0
     private var totalWrittenSamples: Long = 0L
 
+    @Volatile internal var inputGeneration: Long = 0L
+        private set
+    private var recallStart = 0L
+
+    // Snapshot before the blocking recorder read. A frame arriving after clear
+    // or a queue change cannot put pre-change samples into the new recall window.
+    @Synchronized
+    internal fun writeCaptured(samples: ShortArray, generation: Long): Long? {
+        if (generation != inputGeneration) return null
+        write(samples)
+        return totalWrittenSamples
+    }
+
+    @Synchronized
+    internal fun startRecallWindow() {
+        recallStart = totalWrittenSamples
+        inputGeneration++
+    }
+
+    @Synchronized
+    internal fun readSpeechRange(start: Long, end: Long, generation: Long): ShortArray {
+        if (generation != inputGeneration) return ShortArray(0)
+        return readRange(maxOf(start, recallStart), end)
+    }
+
+    @Synchronized
+    internal fun readCallWindow(durationMs: Long): ShortArray {
+        if (durationMs <= 0L) return ShortArray(0)
+        val start = maxOf(recallStart, totalWrittenSamples - durationMs * sampleRateHz / 1000L)
+        return readRange(start, totalWrittenSamples)
+    }
+
     @Synchronized
     fun samplePosition(): Long = totalWrittenSamples
 
@@ -44,6 +76,13 @@ class CircularAudioBuffer(
         System.arraycopy(buffer, index, result, 0, first)
         if (first < result.size) System.arraycopy(buffer, 0, result, first, result.size - first)
         return result
+    }
+
+    /** 按环境声分类所用帧的结束位置截取前 1.5 秒。手动演示没有对应帧，不附带现场录音。 */
+    @Synchronized
+    internal fun readHazardClip(endSample: Long?): ShortArray {
+        if (endSample == null || endSample <= 0L || endSample > totalWrittenSamples) return ShortArray(0)
+        return readRange(endSample - sampleRateHz * 1_500L / 1_000L, endSample)
     }
 
     /**
@@ -165,6 +204,7 @@ class CircularAudioBuffer(
         blockPeaks.fill(-1)
         writeIndex = 0
         totalWrittenSamples = 0L
+        startRecallWindow()
     }
 
     companion object {

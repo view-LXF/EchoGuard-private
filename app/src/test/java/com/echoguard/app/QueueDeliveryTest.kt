@@ -11,6 +11,88 @@ class QueueDeliveryTest {
         QueueNumberMatcher.match(text, task(target))?.let(QueueDelivery::primary)
     private fun views(text: String) = QueueObservation(text, text, text, text, listOf(text), listOf(text), text, text)
 
+    @Test fun mixedPrefixesCannotWakeABareNumericTask() {
+        val ticket = task("38")
+        for (text in listOf("请A38号顾客取餐", "请比三八号顾客", "请的位置38号顾客", "请为38号顾客",
+            "请那是三十八号顾客", "被38号顾客", "请第三十八号顾客")) {
+            val tracker = SpeechEventTracker(strictQueue = { true })
+            QueueNumberMatcher.match(text, ticket)?.let { tracker.offer(it, 16000L) }
+            assertTrue(text, tracker.pollInstantWake(16000L).isEmpty())
+            assertTrue(text, tracker.advance(17000L, false, true).none { it.match.level == MatchLevel.HIGH_CONFIDENCE })
+            val decision = QueueComparison.decide(views(text), "38", true).decision
+            assertEquals(text, if (text.contains("第")) QueueDecision.REVIEW else QueueDecision.MISS, decision)
+        }
+        for (clear in listOf("38号顾客", "请三十八号顾客取餐", "下一位是38号顾客", "轮到38号顾客取餐",
+            "请A38号顾客和请38号顾客", "请38号顾客到A38号窗口取餐")) {
+            assertEquals(clear, QueueDecision.AUTO, QueueComparison.decide(views(clear), "38", true).decision)
+        }
+    }
+
+    @Test fun anExplicitLetterCannotBeRemovedDuringSecondaryReview() {
+        val bare = "请38号顾客取餐"
+        for (other in listOf("请A38号顾客取餐", "下一位是B38号顾客", "请艾尺三十八号顾客")) {
+            val observation = views(bare).copy(primary = other)
+            assertEquals(other, QueueDecision.MISS, QueueComparison.decide(observation, "38", true).decision)
+            assertTrue(QueueDelivery.blocksBareReview(task("38"), bare, other))
+        }
+        assertFalse(QueueDelivery.blocksBareReview(task("38"), bare, "请A38号顾客取餐，请38号顾客取餐"))
+        assertTrue(QueueDelivery.blocksBareReview(task("38"), "请为三十八号顾客", "没听清"))
+        assertEquals(QueueDecision.REVIEW, QueueComparison.decide(views(bare).copy(primary = "没听清"), "38", true).decision)
+        assertEquals(QueueDecision.MISS, QueueComparison.decide(views("请038号顾客取餐"), "38", true).decision)
+        assertEquals(QueueDecision.AUTO, QueueComparison.decide(views("请038号顾客取餐"), "038", true).decision)
+    }
+
+    @Test fun directionAloneCannotCancelABareTurnButAWindowStillCan() {
+        val ticket = task("58")
+        val clear = "轮到五十八号顾客取餐"
+        assertFalse(QueueDelivery.blocksBareReview(ticket, clear, "闻到五十八好顾客聚餐"))
+        assertEquals(MatchLevel.FUZZY_SUSPECT, DialectReviewPolicy.choose("闻到五十八号顾客",
+            clear, listOf(ticket), 0, strictQueue = true)?.level)
+        assertTrue(QueueDelivery.blocksBareReview(ticket, clear, "请到58号取餐窗口"))
+        assertTrue(QueueDelivery.blocksBareReview(ticket, clear, "请到H58号窗口"))
+    }
+
+    @Test fun locationAndUnusualLetterSpacingCannotBeReassignedToDigits() {
+        val bare = "请38号顾客取餐"
+        val ticket = task("38")
+        for (other in listOf("请到A38号取餐窗口", "请Ａ38号顾客取餐", "请Ａ３８号顾客取餐",
+            "请A·38号顾客取餐", "请a — 38号顾客", "请A38号顾客，您的柜台号码是38号，请排队办理")) {
+            val turn = QueueObservation(other, "请顾客取餐", bare, "", emptyList(), emptyList(), "", "")
+            assertEquals(other, QueueDecision.MISS, QueueComparison.decide(turn, "38", true).decision)
+            assertTrue(other, QueueDelivery.blocksBareReview(ticket, bare, other))
+            val tracker = SpeechEventTracker(strictQueue = { true })
+            QueueNumberMatcher.match(other, ticket)?.let { tracker.offer(it, 16000L) }
+            assertTrue(other, tracker.pollInstantWake(16000L).isEmpty())
+            assertTrue(other, tracker.advance(17000L, false, true).isEmpty())
+            assertFalse(other, QueueDelivery.blocksBareReview(ticket, bare, other + "。请38号顾客"))
+        }
+        assertEquals(QueueDecision.AUTO, QueueComparison.decide(views("请38号顾客到A38号窗口"), "38", true).decision)
+    }
+
+    @Test fun oneUnclearSyllableCanOnlySupportASecondaryManualCheck() {
+        val ticket = task("471")
+        val text = "平四七一号顾客到窗口取餐"
+        assertNull(decide("471", text))
+        assertFalse(QueueDelivery.blocksBareReview(ticket, text, "没听清"))
+        assertTrue(QueueDelivery.blocksBareReview(ticket, text, "请A471号顾客"))
+        assertTrue(QueueDelivery.blocksBareReview(ticket, "请为471号顾客", "没听清"))
+        assertTrue(QueueDelivery.blocksBareReview(ticket, "平471号取餐窗口", "没听清"))
+        assertEquals(MatchLevel.FUZZY_SUSPECT,
+            DialectReviewPolicy.choose("没听清", text, listOf(ticket), 0, strictQueue = true)?.level)
+        assertFalse(QueueDelivery.blocksBareReview(ticket, "听不清", "听不清", fixedPair = true))
+        assertTrue(QueueDelivery.blocksBareReview(ticket, "听不清", "请B471号顾客", fixedPair = true))
+    }
+
+    @Test fun ordinalAndDirectMentionsDoNotShareAnEarlyBoundary() {
+        val ticket = task("38")
+        val tracker = SpeechEventTracker(strictQueue = { true })
+        tracker.offer(QueueNumberMatcher.match("请第三十八号顾客取餐，38号前往柜台", ticket)!!, 16000L)
+        assertTrue(tracker.pollInstantWake(16000L).isEmpty())
+        val direct = SpeechEventTracker(strictQueue = { true })
+        direct.offer(QueueNumberMatcher.match("请38号顾客", ticket)!!, 16000L)
+        assertEquals(1, direct.pollInstantWake(16000L).size)
+    }
+
     @Test fun placeAfterARepeatedMarkerIsStillAPlace() {
         for (text in listOf("请到L63号号窗口排队付款", "请到艾尔六三号号窗口排队付款。",
             "到L63号 号 柜台付款", "请到L63号好诊室办理", "L63号号号出口见")) {

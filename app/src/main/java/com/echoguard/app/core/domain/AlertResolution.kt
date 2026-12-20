@@ -13,6 +13,51 @@ fun AlertEvent.currentTask(tasks: List<WatchTask>, nowMs: Long): WatchTask? {
     return tasks.singleOrNull { it.id == matchedTaskId }?.takeIf { it === snapshot }
 }
 
+/** Hazard alerts and explicit demonstrations have no watched task to revoke. */
+internal fun AlertEvent.hasLiveSource(tasks: List<WatchTask>, nowMs: Long): Boolean =
+    provenance != DataProvenance.REAL_DEVICE_SENSOR || level == MatchLevel.HAZARD_SIREN ||
+        currentTask(tasks, nowMs) != null
+
+/** Re-evaluate the immutable task when asynchronous playback actually starts. */
+internal fun AlertEvent.mayDeliver(
+    tasks: List<WatchTask>, nowMs: Long, monitoring: Boolean, mode: MonitoringMode, allows: (TaskCategory) -> Boolean
+): Boolean {
+    if (provenance != DataProvenance.REAL_DEVICE_SENSOR) return true
+    val task = currentTask(tasks, nowMs) ?: return false
+    if (!monitoring || !allows(task.category)) return false
+    return level != MatchLevel.HIGH_CONFIDENCE || silentByChoice || (!task.manualReviewOnly && mode.playTaskAudio)
+}
+
+/** Only system notification actions have this lifetime. History uses currentTask. */
+internal class NotificationActions(private val elapsed: () -> Long) {
+    private val issued = mutableMapOf<String, Long>()
+
+    @Synchronized
+    fun open(id: String) {
+        val now = elapsed()
+        issued.entries.removeAll { now - it.value !in 0L until LIFETIME_MS }
+        issued[id] = now
+    }
+
+    @Synchronized
+    fun valid(id: String): Boolean {
+        val start = issued[id] ?: return false
+        if (elapsed() - start in 0L until LIFETIME_MS) return true
+        issued.remove(id)
+        return false
+    }
+
+    @Synchronized
+    fun revoke(id: String) { issued.remove(id) }
+
+    @Synchronized
+    fun clear() { issued.clear() }
+
+    companion object {
+        const val LIFETIME_MS = 15_000L
+    }
+}
+
 val WatchTask.canFinishFromAlert: Boolean
     get() = category == TaskCategory.QUEUE_NUMBER || category == TaskCategory.STATION_GATE
 

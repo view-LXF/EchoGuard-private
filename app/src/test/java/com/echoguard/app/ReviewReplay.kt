@@ -36,20 +36,27 @@ object ReviewReplay {
                         println(first + "\t" + Base64.getEncoder().encodeToString(data.array()))
                     }
                 }
-                "compare", "letters", "delivery", "current" -> {
+                "compare", "letters", "delivery", "current", "live" -> {
                     val keyword = fields[1]
                     val text = fields.drop(2).map { String(Base64.getDecoder().decode(it), Charsets.UTF_8) }
                     val observation = QueueObservation(text[0], text[1], text[2], text[3],
                         text[4].lines(), text[5].lines(), text[6], text[7])
+                    if (fields[0] == "live") {
+                        val now = QueueComparison.decide(observation, keyword, strict = true)
+                        println(now.decision.name + "," + now.path + "," + now.attemptedRetry)
+                        return@forEachLine
+                    }
+                    // The four archived comparisons, including files called current.json,
+                    // predate the mixed-prefix checks. Never replace their old outcomes.
                     val current = fields[0] == "current"
                     val delivery = fields[0] == "delivery" || current
                     val verdicts = listOf(
                         QueueComparison.decide(observation, keyword, strict = false, mainOnly = true),
                         QueueComparison.decide(observation, keyword, strict = false),
                         QueueComparison.decide(observation, keyword, strict = true, retry = false, deliveryRules = delivery,
-                            requireCallEvidence = current),
+                            requireCallEvidence = current, protectBare = false),
                         QueueComparison.decide(observation, keyword, strict = true, deliveryRules = delivery,
-                            requireCallEvidence = current)
+                            requireCallEvidence = current, protectBare = false)
                     )
                     val output = if (fields[0] == "letters") verdicts + QueueComparison.decide(
                         observation, keyword, strict = true, letterReview = true, deliveryRules = false

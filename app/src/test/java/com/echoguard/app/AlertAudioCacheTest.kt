@@ -24,6 +24,25 @@ class AlertAudioCacheTest {
         assertTrue(cache.available().isEmpty())
     }
 
+    @Test fun revokingOneTaskWipesOnlyItsClipsAndCancelsPendingPlayback() {
+        val raw = shortArrayOf(5)
+        val enhanced = shortArrayOf(6)
+        cache.put("a", raw, enhanced)
+        cache.put("b", shortArrayOf(9), ShortArray(0))
+        val pending = cache.forPlayback("a", true)!!
+        cache.remove("a")
+        assertFalse(pending.isCurrent())
+        assertNull(cache.copy("a", false))
+        assertArrayEquals(ShortArray(1), raw)
+        assertArrayEquals(ShortArray(1), enhanced)
+        assertArrayEquals(shortArrayOf(9), cache.copy("b", false))
+        cache.put("a", shortArrayOf(8), ShortArray(0))
+        assertFalse(pending.isCurrent())
+        pending.samples.fill(0)
+        repeat(3) { cache.put("more$it", shortArrayOf(1), ShortArray(0)) }
+        assertEquals("b", cache.put("sixth", shortArrayOf(1), ShortArray(0)))
+    }
+
     @Test fun replacementEvictionAndClearOverwriteBothViews() {
         val old = shortArrayOf(8)
         val oldEnhanced = shortArrayOf(6)

@@ -2,7 +2,7 @@ const el=id=>document.getElementById(id)
 const main=el("main"),tools=el("tools"),pick=el('pick')
 const pad=n=>String(n).padStart(2,'0')
 const options=items=>items.map((s,i)=>'<option value="'+i+'">'+s+'</option>').join('')
-const speakers=['P1','P2','P3','P4']
+const speakers=[...new Set((DATA.meta ?? DATA.lines).map(r=>r[2]))]
 let toastId
 function toast(msg) {
   clearTimeout(toastId)
@@ -94,6 +94,7 @@ function fileHandler(complete,accept,onError) {
       toast(message)
     }
   }
+  return ()=>{latest++}
 }
 function keyFree(e){
   return !e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.isComposing&&!e.target.closest('textarea,input,select,[contenteditable]')

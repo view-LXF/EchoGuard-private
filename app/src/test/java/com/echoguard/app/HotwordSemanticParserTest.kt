@@ -86,6 +86,27 @@ class HotwordSemanticParserTest {
 
     private fun keywords(s: String) = HotwordSemanticParser.parse(s).map { it.keyword }
 
+    @Test fun numericCounterLabelsCannotBecomeCustomerTickets() {
+        assertTrue(keywords("窗口号码：３８\n取餐号：Ａ０３８\n窗口号码：Ａ０３８\n取餐号：Ｂ３２") == listOf("A038", "B32"))
+        assertTrue(keywords("柜台号码：38\n取餐号：38") == listOf("38"))
+        assertTrue(keywords("柜台号码：38").isEmpty())
+        for (text in listOf("取餐号：38号 柜台号码：12", "取餐号：38号 窗口：2",
+            "取餐号：38号 窗口 12", "取餐号：38号 窗口号码：Ａ３８")) {
+            assertTrue(text, keywords(text) == listOf("38"))
+        }
+    }
+
+    @Test fun customerLabelSurvivesNearbyCountersAndReversedColumns() {
+        for (text in listOf("取餐号 A38、窗口 B32", "取餐号 A38\n窗口：\nB32", "取餐号 Ａ３８ 柜台 Ｂ３２",
+            "取餐号 窗口\nA38 B32", "窗口 取餐号\nB32 A38", "取餐号 A38\n去 B32号取餐窗口", "取餐号 A38\n窗口 D27")) {
+            assertTrue(text, keywords(text) == listOf("A38"))
+        }
+        assertTrue(keywords("取餐号 B32，窗口 B32") == listOf("B32"))
+        assertTrue(keywords("取餐号 A38，取餐号 B32") == listOf("A38", "B32"))
+        assertTrue(keywords("登机口 B32") == listOf("B32登机口"))
+        assertTrue(keywords("A38 窗口 B32") == listOf("A38"))
+    }
+
     @Test fun receiptQuantityIsNotAPickupCode() {
         val ocr = "取餐码: A38\n商品: 多肉葡萄(少冰少甜) x1\n商品：果茶 X 2"
         assertTrue(keywords(ocr).toString(), keywords(ocr) == listOf("A38"))

@@ -11,23 +11,40 @@ internal class AlertAudioCache(private val now: () -> Long) {
     private val clips = LinkedHashMap<String, Clip>()
 
     @Synchronized
-    fun put(id: String, raw: ShortArray, enhanced: ShortArray) {
+    fun put(id: String, raw: ShortArray, enhanced: ShortArray): String? {
         val time = now()
         prune(time)
         clips.remove(id)?.wipe()
         if (raw.isEmpty()) {
             enhanced.fill(0)
-            return
+            return null
         }
         clips[id] = Clip(time, raw, enhanced)
-        if (clips.size > 5) clips.remove(clips.keys.first())?.wipe()
+        if (clips.size <= 5) return null
+        val oldest = clips.keys.first()
+        remove(oldest)
+        return oldest
     }
 
+    /** Revoke in-flight reads of one event without affecting unrelated calls. */
     @Synchronized
-    fun copy(id: String, enhanced: Boolean): ShortArray? {
+    fun remove(id: String) { clips.remove(id)?.wipe() }
+
+    class Playback(val samples: ShortArray, val isCurrent: () -> Boolean)
+
+    fun copy(id: String, enhanced: Boolean): ShortArray? = forPlayback(id, enhanced)?.samples
+
+    @Synchronized
+    fun forPlayback(id: String, enhanced: Boolean): Playback? {
         prune(now())
         val clip = clips[id] ?: return null
-        return (if (enhanced && clip.enhanced.isNotEmpty()) clip.enhanced else clip.raw).copyOf()
+        val samples = if (enhanced && clip.enhanced.isNotEmpty()) clip.enhanced else clip.raw
+        return Playback(samples.copyOf()) {
+            synchronized(this) {
+                prune(now())
+                clips[id] === clip
+            }
+        }
     }
 
     @Synchronized

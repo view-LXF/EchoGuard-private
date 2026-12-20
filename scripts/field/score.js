@@ -6,7 +6,7 @@ main.innerHTML='<div class="hero"><div class="eyebrow">主持人用表</div><h1>
   '<div id="summary"></div><p>有提示包括自动和人工核对。误自动与误核对分别列出，正例覆盖不等同于自动命中。</p></section>'+
   '<section><h2>具体哪些录音变了</h2><div id="changes"></div><div class="note" style="margin-top:16px">比较同一条录音的两次播放。仅有 A 或仅有 B 的编号可直接用于复查。设备、位置与音量的改变都可能影响结果。</div></section>'+
   '<section><h2>首次提示延时</h2><div id="time"></div><p>仅统计正例且发出提示的试次。时间从录音中开始说话到首次可见提示，单位为毫秒。空值不当作零。两组有可用延时的录音可能不同，不能直接把差值解释为提速。</p></section>'+
-  '<section><h2>按说话人查看</h2><div id="speaker"></div><p>本次只有四名说话人，多个录音来自同一人。结论限于本次受控回放，无法推断人群表现或每小时误报。</p></section></div>'
+  '<section><h2>按说话人查看</h2><div id="speaker"></div><p>本表含 '+speakers.length+' 个说话人编号，每个编号对应多条录音。结论限于本次受控回放，无法推断人群表现或每小时误报。</p></section></div>'
 function count(rs,fn){return rs.filter(fn).length}
 function percent(n,d){return (n*100/d).toFixed(1)+'%'}
 function median(v){return (v[Math.floor(v.length/2)]+v[Math.floor((v.length-1)/2)])/2}
@@ -35,7 +35,8 @@ function show(data,filename){
   const headers=['范围','规则','正例','自动','核对','漏检','覆盖','干扰','误自动','误核对','安静']
   const time=[['范围','规则','有延时 / 有提示','中位数 ms','P95 ms']]
   const overview=[headers],detail=[headers]
-  for(const [label,items] of [['全部',rows],...DATA.scenes.map(s=>[s,rows.filter(r=>r.scene===s)]),...speakers.map(s=>[s,rows.filter(r=>r.speaker===s)])]){
+  const prefixes=DATA.letters?[...'AHDB'].map(c=>[c+' 开头',rows.filter((r,i)=>DATA.meta[i][3].startsWith(c))]):[]
+  for(const [label,items] of [['全部',rows],...DATA.scenes.map(s=>[s,rows.filter(r=>r.scene===s)]),...prefixes,...speakers.map(s=>[s,rows.filter(r=>r.speaker===s)])]){
     for(const [rule,j] of [['A',0],['B',2]]){
       const {n,m,a,b,fa,fb,hits,times}=describe(items,j)
       const perPerson=speakers.includes(label)
@@ -44,7 +45,7 @@ function show(data,filename){
       if(!perPerson)time.push([label,rule,times.length+' / '+hits,times.length?median(times):'—',times.length?times[Math.ceil(times.length*.95)-1]:'—'])
     }
   }
-  el('n').textContent=rows.length+' 条录音，'+rows.length*2+' 次回放'
+  el('n').textContent=(DATA.letters?'字母短表 · '+DATA.letters+' · ':'')+rows.length+' 条录音，'+rows.length*2+' 次回放'
   for(const [id,arr] of [['summary',overview],['speaker',detail],['time',time]])el(id).innerHTML=table(arr[0],arr.slice(1))
   const list=[
     ['B 补回的真叫号',r=>r.pos&&r.rec[0]==='无'&&r.rec[2]!=='无'],
@@ -61,7 +62,7 @@ function show(data,filename){
   }).join('')
   tools.innerHTML='<button id="print">打印结果</button><button class="primary" id="out">导出汇总</button>'
   el('print').onclick=()=>print()
-  el('out').onclick=()=>download('听界配对评分.csv',[
+  el('out').onclick=()=>download(DATA.letters?'听界配对评分-字母-'+DATA.letters+'.csv':'听界配对评分.csv',[
     ...overview,...detail.slice(1),[],...time,[],
     ['编号','场景','说话人','正负','A','B','A 延时毫秒','B 延时毫秒'],
     ...rows.map(r=>[r.id,r.scene,r.speaker,r.pos?'正':'负',r.rec[0],r.rec[2],r.rec[1],r.rec[3]])])
