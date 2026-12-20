@@ -496,7 +496,7 @@ namespace EchoGuardDesktop
 
                     sampleRecords.Add(new Dictionary<string, object> {
                         {"id", sp.Id}, {"dataset", sp.Dataset}, {"voice", sp.Voice}, {"kind", sp.Kind},
-                        {"target", sp.Target}, {"snr_db", sp.SnrDb},
+                        {"target", sp.Target}, {"category", sp.Category.ToString()}, {"snr_db", sp.SnrDb},
                         {"audio_file", Path.GetFileName(sp.WavPath)}, {"audio_sha256", AudioSha256(sp.WavPath)},
                         {"primary_transcript", lastPrimary}, {"display_transcript", lastDisplay}, {"reviewed_transcript", reviewedText},
                         {"review_path", review.Path}, {"raw_alternatives", review.RawAlternatives}, {"filtered_alternatives", review.FilteredAlternatives},

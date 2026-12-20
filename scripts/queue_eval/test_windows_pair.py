@@ -46,6 +46,38 @@ class WindowsPair(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'Changed WAV'):
                 pair.compare(old,new,root)
 
+    def test_both_reports_cannot_drop_or_relabel_the_same_trial(self):
+        plan = pair.benchmark_plan()
+        self.assertEqual([8, 16, 9, 16], list(pair.Counter(r[1] for r in plan).values()))
+        self.assertEqual(48, sum(r[5] == 'QUEUE_NUMBER' for r in plan))
+        fields = ('id', 'dataset', 'voice', 'kind', 'target', 'category', 'audio_file', 'snr_db')
+        rows = [dict(zip(fields, r, strict=True)) for r in plan]
+        lines = ['\t'.join([*r[:6], 'C:\\synth\\'+r[6], str(r[7])]) for r in plan]
+        with TemporaryDirectory() as folder:
+            manifest = Path(folder)/'manifest.tsv'
+            manifest.write_text('# source\n\n'+'\n'.join(lines), encoding='utf-8-sig')
+            self.assertTrue(pair.verify_manifest(manifest, rows, rows))
+            older = [{k: v for k, v in row.items() if k != 'category'} for row in rows]
+            self.assertFalse(pair.verify_manifest(manifest, older, older))
+            for wrong in (rows[1:], rows[::-1], [dict(rows[0], target='X999'), *rows[1:]],
+                          [dict(rows[0], category='STATION_GATE'), *rows[1:]], [older[0], *rows[1:]]):
+                with self.assertRaises(ValueError):
+                    pair.verify_manifest(manifest, wrong, wrong)
+            for altered in (lines[1:], lines[::-1], [lines[0].replace('B26','X999'), *lines[1:]],
+                            [lines[0]+'\textra', *lines[1:]], [lines[0].rsplit('\t', 1)[0]+'\tnan', *lines[1:]]):
+                manifest.write_text('\n'.join(altered), encoding='utf8')
+                with self.assertRaises(ValueError):
+                    pair.verify_manifest(manifest, rows, rows)
+
+    def test_bad_cue_counts_and_nonfinite_levels_are_rejected(self):
+        for field, value in [('instant_wake_count', -1), ('instant_wake_count', False),
+                             ('snr_db', float('inf')), ('snr_db', True)]:
+            reports = fixture(False), fixture(True)
+            for report in reports:
+                report['samples'][0][field] = value
+            with self.assertRaises(ValueError):
+                pair.compare(*reports)
+
     def test_order_target_file_and_settings_are_paired(self):
         with self.assertRaises(ValueError):
             pair.compare(fixture(False),fixture(False))
