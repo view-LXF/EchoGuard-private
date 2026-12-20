@@ -40,9 +40,10 @@ namespace EchoGuardDesktop
         static readonly Regex QueueMarker = new Regex(@"^(?:[号好][\s，,、：:]*)+");
         static readonly Regex BareQueueLead = new Regex(@"(?:^|请|第|轮到|叫号|排号|取餐号|下一位|下一个|现在)[\s，,：:]*(?:[是为][\s，,：:]*)?$");
         static readonly Regex DirectNumericLead = new Regex(
-            @"(?:^|请|轮到|叫到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|排队号码|取餐号码)(?:是|为)?)[，,、：:]*$");
+            @"(?:^|请|轮到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|排队号码|取餐号码)(?:是|为)?)[，,、：:]*$");
         const string Customer = @"(?:顾客|旅客|乘客|患者|客人|先生|女士)";
-        const string PreviousCustomer = @"号" + Customer + @"?[，,。；;、]*(?:更正为|改为|应为)[，,、：:]*请?";
+        const string Change = @"再?(?:更正为|改为|应为)[，,、：:]*请?";
+        const string PreviousCustomer = @"(?:号" + Customer + @"?|" + Customer + @")[，,。；;、]*" + Change;
         static readonly Regex CorrectedLead = new Regex(@"[0-9零〇幺一二两三四五六七八九十百千万]" + PreviousCustomer + "$");
         static string CorrectionPrefix()
         {
@@ -51,9 +52,12 @@ namespace EchoGuardDesktop
             return "(?:" + String.Join("|", names.ToArray()) + ")?";
         }
         static readonly Regex CorrectedTail = new Regex("^" + PreviousCustomer + CorrectionPrefix() +
-            @"[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}号(?:" + Customer + @"|[，,。！？!?]*$|[，,。；;、]*(?:更正为|改为|应为))");
+            @"[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}(?:号?" + Customer + @"(?!服务(?:窗口|柜台))|号" +
+            ServiceAction + @"(?=[，,。！？!?；;、]|$)|号(?:[，,。！？!?]*$|[，,。；;、]*" + Change + @"))");
         static readonly Regex SpacedLetter = new Regex(@"(?<=[A-Za-z])[\s·•・.‐–—-]+(?=[0-9零〇幺一二两三四五六七八九十百千万])");
         static readonly Regex Spaces = new Regex(@"\s+");
+        static readonly Regex Announced = new Regex(@"(?:^|[，,。！？!?；;：:])(?:现在)?叫到[，,、：:]*$");
+        static readonly Regex ServiceDesk = new Regex(@"^(?:顾客|旅客|乘客|患者)服务$");
         static readonly Regex Direction = new Regex(@"(?:(?<!轮)到|去|至|前往)$");
         static readonly Regex CounterAction = new Regex(@"^号?(?:" + ServiceAction + @"|领取|挂号)\s*");
         static readonly Regex CounterTail = new Regex(@"^(?:窗口|窗$|柜|口)");
@@ -169,7 +173,7 @@ namespace EchoGuardDesktop
             {
                 string digits = ParseChineseNumber(run.Value);
                 if (digits == null) continue;
-                string before = compact.Substring(0, run.Index).TrimEnd(' ', '\t', '-', ':', '：');
+                string before = compact.Substring(0, run.Index).TrimEnd(' ', '\t', '-', ':', '：', '\u00a0', '\u3000', '\u200b');
                 string after = compact.Substring(run.Index + run.Length);
                 string trimmedAfter = after.TrimStart(' ', '\t');
                 string prefix = Regex.Match(before, "[A-Za-z]+$").Value.ToUpperInvariant();
@@ -181,7 +185,9 @@ namespace EchoGuardDesktop
                     prefix = MatchContextualDePrefix(before, trimmedAfter);
                     prefixLength = prefix.Length;
                 }
-                bool directed = Direction.IsMatch(before.Substring(0, before.Length - prefixLength).TrimEnd());
+                string clause = Spaces.Replace(before.Substring(0, before.Length - prefixLength), "");
+                bool announced = Announced.IsMatch(clause);
+                bool directed = Direction.IsMatch(clause) && !announced;
                 if (suffix.Length == 0)
                     for (int i = 0; i < Aliases.GetLength(0); i++)
                         if (after.StartsWith(Aliases[i,0], StringComparison.Ordinal)) { suffix = Aliases[i,1]; suffixLength = Aliases[i,0].Length; break; }
@@ -203,20 +209,21 @@ namespace EchoGuardDesktop
                 Match named = NamedCounter.Match(queueTail);
                 string label = Regex.Replace(named.Groups[1].Value, @"\s+", "");
                 bool serviceWindow = named.Success && !(tail.StartsWith("好",StringComparison.Ordinal) && label.Length==1)
-                    && !CustomerRole.IsMatch(label) && (directed || !OutgoingDirection.IsMatch(ServiceNoun.Replace(label,"")));
+                    && ((directed && ServiceDesk.IsMatch(label)) ||
+                        (!CustomerRole.IsMatch(label) && (directed || !OutgoingDirection.IsMatch(ServiceNoun.Replace(label,"")))));
                 bool place = DestinationAfter.IsMatch(queueTail) || queueTail == "号窗" || serviceWindow ||
                     (counter.Success && (directed || CounterTail.IsMatch(queueTail.Substring(counter.Length))));
                 bool action = ClosedBareNumberTail.IsMatch(queueTail);
                 bool inferredD = prefix == "D" && (before.EndsWith("的",StringComparison.Ordinal) || before.EndsWith("地",StringComparison.Ordinal));
                 string lead = prefix.Length == 0 ? Spaces.Replace(before, "") : "";
                 result.Add(new Number {
-                    DirectLead = prefix.Length == 0 && (DirectNumericLead.IsMatch(lead) ||
+                    DirectLead = prefix.Length == 0 && (announced || DirectNumericLead.IsMatch(lead) ||
                         (lead.Contains("为") && CorrectedLead.IsMatch(lead))),
                     OrdinalLead = prefix.Length == 0 && lead.EndsWith("第", StringComparison.Ordinal),
                     Withdrawn = tail.Contains("为") && CorrectedTail.IsMatch(Spaces.Replace(tail, "")),
                     Prefix = prefix, Digits = digits, Suffix = suffix, IsDestinationContext = isDestination, IsCasualContext = isCasual,
                     IsQueuePlace = place, IsDirectedFragment = directed && Regex.IsMatch(queueTail, @"^号?[\s，。！？、,.!?]*$"),
-                    IsBareCall = prefix.Length == 0 && suffix.Length == 0 && BareQueueLead.IsMatch(before) &&
+                    IsBareCall = prefix.Length == 0 && suffix.Length == 0 && (announced || BareQueueLead.IsMatch(before)) &&
                         (action || queueTail.StartsWith("号", StringComparison.Ordinal)),
                     HasUnparsedEnding = run.Value.EndsWith("百", StringComparison.Ordinal) &&
                         Regex.IsMatch(trimmedAfter, @"^领\s*悟"),
@@ -323,6 +330,14 @@ namespace EchoGuardDesktop
             if (!target.Success || target.Groups[1].Length > 1 || target.Groups[2].Length < 2 ||
                 target.Groups[3].Length != 0) return null;
             return target;
+        }
+
+        internal static bool SameTicket(WatchTask first, WatchTask second)
+        {
+            var left = StrictQueueTarget(first);
+            var right = StrictQueueTarget(second);
+            return left != null && right != null &&
+                String.Equals(left.Value, right.Value, StringComparison.OrdinalIgnoreCase);
         }
 
         internal static string StrictQueueDigits(WatchTask task)

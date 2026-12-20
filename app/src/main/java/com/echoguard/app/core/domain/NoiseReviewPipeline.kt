@@ -64,13 +64,19 @@ object NoiseReviewPipeline {
     internal fun decide(primary: String, tasks: List<WatchTask>, now: Long, strictQueue: Boolean,
         dialectText: String, inputs: Inputs, letterReview: Boolean = false,
         deliveryRules: Boolean = true, protectBare: Boolean = true): NoiseReviewResult {
-        val result = evaluateViews(primary, tasks, now, strictQueue, dialectText, inputs, letterReview)
+        // Keep the unprompted top transcript even if a fallback later selects an alternative.
+        val cleaned = inputs.cleanedText()
+        val result = evaluateViews(primary, tasks, now, strictQueue, dialectText, inputs, letterReview, cleaned)
         if (!strictQueue || !deliveryRules) return result
         val task = result.match?.task ?: return result
         if (QueueDelivery.repeatedLocation(primary, task) || QueueDelivery.repeatedLocation(dialectText, task) ||
             QueueDelivery.repeatedLocation(result.reviewedText, task))
             return result.copy(match = null, path = "location")
+        if (protectBare && (QueueGuard.conflict(dialectText, task) ||
+                (cleaned != result.reviewedText && QueueGuard.conflict(cleaned, task))))
+            return result.copy(match = null, path = "contradiction")
         if (protectBare && QueueDelivery.blocksBareReview(task, result.reviewedText, primary, dialectText,
+                if (cleaned == result.reviewedText) "" else cleaned,
                 fixedPair = result.path == "queue_pair"))
             return result.copy(match = null, path = "incomplete")
         if (protectBare && result.path == "consensus") {
@@ -88,8 +94,7 @@ object NoiseReviewPipeline {
     }
 
     private fun evaluateViews(primary: String, tasks: List<WatchTask>, now: Long, strictQueue: Boolean,
-        dialectText: String, inputs: Inputs, letterReview: Boolean): NoiseReviewResult {
-        val reviewed = inputs.cleanedText()
+        dialectText: String, inputs: Inputs, letterReview: Boolean, reviewed: String): NoiseReviewResult {
         val ordinary = NoiseReviewPolicy.choose(primary, reviewed, tasks, now)
             ?.takeIf { !strictQueue || QueueGuard.acceptsReview(primary, reviewed, it.task) }
         if (ordinary != null) return NoiseReviewResult(ordinary, reviewed, "denoise")

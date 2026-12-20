@@ -53,6 +53,8 @@ namespace EchoGuardDesktop
                 foreach (var text in new[]{"叫到38号顾客取餐", "现在叫到三十八号顾客", "叫 到 38 号顾客取餐"}) {
                     var hit = QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(text,task));
                     Check(hit != null && hit.Level == MatchLevel.HIGH_CONFIDENCE, text);
+                    Check(DialectReviewPolicy.Choose(text, "请A38号顾客", new List<WatchTask>{Target}, 0) == null,
+                        "dialect supplied a missing prefix: " + text);
                 }
                 foreach (var text in new[]{"请到38号取餐", "叫到38号窗口", "还没叫到38号顾客", "尚未叫到38号顾客"})
                     Check(QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(text,task)) == null, text);

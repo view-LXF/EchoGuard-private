@@ -20,15 +20,17 @@ namespace EchoGuardDesktop
             bool editing = !string.IsNullOrEmpty(id);
             var edited = editing ? tasks.Find(t => t.Id == id && !t.IsExpired(now)) : null;
             if (editing && edited == null) throw new InvalidOperationException("原任务已结束，请重新添加监听词");
-            var duplicate = tasks.Find(t => t != edited && !t.IsExpired(now) &&
-                string.Equals(t.Keyword, keyword, StringComparison.OrdinalIgnoreCase));
+            var proposed = new WatchTask { Keyword = keyword, Category = category };
+            Predicate<WatchTask> same = t => string.Equals(t.Keyword, keyword, StringComparison.OrdinalIgnoreCase)
+                || QueueNumberMatcher.SameTicket(t, proposed);
+            var duplicate = tasks.Find(t => t != edited && !t.IsExpired(now) && same(t));
             if (editing && duplicate != null) throw new InvalidOperationException("已有相同监听词，原任务未修改");
 
             // 改号或换类别时隔离旧提醒、反馈与冷却。单纯续期保留已有校准。
             var previous = edited ?? duplicate;
             var task = previous;
             if (previous == null || previous.Category != category ||
-                !string.Equals(previous.Keyword, keyword, StringComparison.OrdinalIgnoreCase)) {
+                !same(previous)) {
                 task = new WatchTask { Id = Guid.NewGuid().ToString("N"), CreatedAtMs = now };
                 if (previous == null) tasks.Insert(0, task);
                 else tasks[tasks.IndexOf(previous)] = task;
@@ -37,7 +39,7 @@ namespace EchoGuardDesktop
             task.Category = category;
             task.IsActive = !editing || edited.IsActive;
             task.ExpiresAtMs = category == TaskCategory.PERSONAL_NAME ? (long?)null : now + ttl * 60000L;
-            tasks.RemoveAll(t => t.IsExpired(now) && string.Equals(t.Keyword, keyword, StringComparison.OrdinalIgnoreCase));
+            tasks.RemoveAll(t => t.IsExpired(now) && same(t));
         }
 
         internal static bool PruneSnapshot(AlertEvent alert, List<WatchTask> tasks, string liveSource,

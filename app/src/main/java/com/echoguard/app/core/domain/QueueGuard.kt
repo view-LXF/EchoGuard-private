@@ -12,7 +12,7 @@ object QueueGuard {
     private val separators = Regex("[，。！？、,.!?：:；;\\s]")
     private const val NUM = "0-9零〇幺一二两三四五六七八九十百千万"
     private const val IDENTIFIER = "([^号请，。！？,.!?$NUM]{0,3})([$NUM]+)"
-    private val firstCall = Regex("(?:请|轮到|叫号|排号|取餐号|^)$IDENTIFIER(?:号|好(?:顾客|请|到|取))")
+    private val firstCall = Regex("(?:请|轮到|(?:现在)?叫到[，,、：:]*|叫号|排号|取餐号|^)$IDENTIFIER(?:号|好(?:顾客|请|到|取))")
     // A weak lead such as “现在” needs an explicit customer role. Use it only to veto a conflicting reading.
     private val nextCustomer = Regex("(?:下一位|下一个|现在)[，,：:]?${IDENTIFIER}号(?:顾客|旅客|取餐|取药|取件|就诊)")
     private val callToken = Regex("号|好(?:顾客|请到|取餐)|顾客|取餐|取件|拿餐|就诊")

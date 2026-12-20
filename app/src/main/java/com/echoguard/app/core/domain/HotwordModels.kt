@@ -90,26 +90,27 @@ fun applyTaskEdit(
     val cleaned = newKeyword.trim()
     if (cleaned.isEmpty()) return tasks
     // 编辑期间原任务可能已结束或到期，先核对原任务再合并同名项。
-    if (tasks.none { it.id == taskId && !it.isExpired(nowMs) }) return tasks
+    val live = tasks.filterNot { it.isExpired(nowMs) }
+    val source = live.firstOrNull { it.id == taskId } ?: return tasks
     val newExpiresAt = ttlMinutes?.let { nowMs + it * 60_000L }
 
-    val duplicate = tasks.firstOrNull { it.id != taskId && it.keyword.equals(cleaned, ignoreCase = true) }
+    val duplicate = live.firstOrNull { it.id != taskId && it.keyword.equals(cleaned, ignoreCase = true) }
     if (duplicate != null) {
-        return tasks.mapNotNull { item ->
+        return live.mapNotNull { item ->
             when (item.id) {
                 taskId -> null
                 duplicate.id -> item.copy(
                     keyword = cleaned,
                     category = newCategory,
                     expiresAtMs = newExpiresAt,
-                    isActive = true
+                    isActive = item.isActive || source.isActive
                 )
                 else -> item
             }
         }
     }
 
-    return tasks.map { item ->
+    return live.map { item ->
         if (item.id != taskId) {
             item
         } else {
