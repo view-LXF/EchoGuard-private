@@ -21,3 +21,18 @@ for version in before current; do
         "${sources[@]}" desktop/tests/QueuePairRegression.cs
     mono "$scratch/$version.exe" "$version"
 done
+baseline=8000abe5d9b2cb2b309928a49eed54bfe23f27aa
+for version in 8000abe current; do
+    sources=()
+    for name in "${source_files[@]}"; do
+        file="desktop/src/$name.cs"
+        if [[ $version == 8000abe ]]; then
+            git show "$baseline:$file" > "$scratch/$name.cs"
+            file="$scratch/$name.cs"
+        fi
+        sources+=("$file")
+    done
+    mcs -langversion:latest -r:System.Core -r:System.Web.Extensions -out:"$scratch/grid.exe" \
+        "${sources[@]}" desktop/tests/TicketMatrix.cs
+    python3 -B scripts/queue_eval/ticket_matrix.py "windows-$version" mono "$scratch/grid.exe"
+done
