@@ -128,14 +128,14 @@ def inputs(folder, group):
     return dict(manifestSha256Lf=digest(manifest), observationsSha256Lf=digest(captured)), data, decoded
 
 
-def calculate(folder, group, classes=None):
+def calculate(folder, group, classes=None, *, assignments=None):
     hashes, data, decoded = inputs(folder, group)
     lines = {key: line for key, _, line in plan(group)}
     proc = replay.kotlin(classes)
     rows = []
     try:
         check(proc.stdout.readline().strip().split('\t') == data['vocabulary'], 'Vocabulary mismatch')
-        for key, target, kind in trials(group):
+        for key, target, kind in (trials(group) if assignments is None else assignments):
             # Isolate the text rule by sending only the script as a perfect primary transcript.
             text = dict(main=lines[key], dialect='', retry='', clean='', nb=[], nbClean=[], fixed='', fixedClean='')
             rows.append(dict(id=key, target=target, kind=kind,
