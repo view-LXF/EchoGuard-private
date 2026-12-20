@@ -11,17 +11,24 @@ internal class AlertAudioCache(private val now: () -> Long) {
     private val clips = LinkedHashMap<String, Clip>()
 
     @Synchronized
-    fun put(id: String, raw: ShortArray, enhanced: ShortArray) {
+    fun put(id: String, raw: ShortArray, enhanced: ShortArray): String? {
         val time = now()
         prune(time)
         clips.remove(id)?.wipe()
         if (raw.isEmpty()) {
             enhanced.fill(0)
-            return
+            return null
         }
         clips[id] = Clip(time, raw, enhanced)
-        if (clips.size > 5) clips.remove(clips.keys.first())?.wipe()
+        if (clips.size <= 5) return null
+        val oldest = clips.keys.first()
+        remove(oldest)
+        return oldest
     }
+
+    /** Revoke in-flight reads of one event without affecting unrelated calls. */
+    @Synchronized
+    fun remove(id: String) { clips.remove(id)?.wipe() }
 
     class Playback(val samples: ShortArray, val isCurrent: () -> Boolean)
 

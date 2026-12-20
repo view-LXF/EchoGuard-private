@@ -38,19 +38,24 @@ class FloatingCapsuleOverlayController(context: Context) {
 
     private var currentView: View? = null
     private var currentParams: WindowManager.LayoutParams? = null
-    private val autoDismissRunnable = Runnable { dismiss() }
+    @Volatile private var requestedId: String? = null
+    private var shownId: String? = null
+    private val autoDismissRunnable = Runnable { dismissInternal() }
 
     /** 判断是否已被用户授予跨应用悬浮窗权限。 */
     fun canDrawOverlay(): Boolean = Settings.canDrawOverlays(appContext)
 
     /** 在屏幕顶部弹出跨应用流体胶囊；若无悬浮权限则直接返回 false。 */
+    @Synchronized
     fun show(
         event: AlertEvent,
         onReplayClick: () -> Unit
     ): Boolean {
         if (!canDrawOverlay()) return false
 
+        requestedId = event.id
         mainHandler.post {
+            if (requestedId != event.id) return@post
             dismissInternal()
             val accentHex = when (event.level) {
                 MatchLevel.HIGH_CONFIDENCE -> 0xFF0D9488.toInt()
@@ -74,6 +79,7 @@ class FloatingCapsuleOverlayController(context: Context) {
             attachDragListener(root, params)
             runCatching {
                 windowManager.addView(root, params)
+                shownId = event.id
                 currentView = root
                 currentParams = params
                 mainHandler.removeCallbacks(autoDismissRunnable)
@@ -84,8 +90,12 @@ class FloatingCapsuleOverlayController(context: Context) {
     }
 
     /** 手动关闭全局悬浮胶囊。 */
-    fun dismiss() {
-        mainHandler.post { dismissInternal() }
+    @Synchronized
+    fun dismiss(eventId: String? = null) {
+        if (eventId == null || requestedId == eventId) requestedId = null
+        mainHandler.post {
+            if (eventId == null || shownId == eventId) dismissInternal()
+        }
     }
 
     private fun dismissInternal() {
@@ -93,6 +103,7 @@ class FloatingCapsuleOverlayController(context: Context) {
         currentView?.let { view ->
             runCatching { windowManager.removeViewImmediate(view) }
         }
+        shownId = null
         currentView = null
         currentParams = null
     }
@@ -167,7 +178,7 @@ class FloatingCapsuleOverlayController(context: Context) {
             gravity = Gravity.CENTER
             minimumHeight = dp(48)
             minimumWidth = dp(48)
-            setOnClickListener { dismiss() }
+            setOnClickListener { dismiss(event.id) }
         }
         topRow.addView(closeBtn)
 

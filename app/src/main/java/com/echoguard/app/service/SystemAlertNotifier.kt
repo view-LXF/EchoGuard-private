@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import com.echoguard.app.core.domain.NotificationActions
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -25,6 +26,8 @@ import com.echoguard.app.core.domain.currentTask
  */
 class SystemAlertNotifier(context: Context) {
 
+    private val actions = NotificationActions(android.os.SystemClock::elapsedRealtime)
+    internal fun accepts(id: String): Boolean = actions.valid(id)
     private val appContext = context.applicationContext
     private val notificationManager =
         appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -89,7 +92,7 @@ class SystemAlertNotifier(context: Context) {
                 }
             )
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setTimeoutAfter(15_000)
+            .setTimeoutAfter(NotificationActions.LIFETIME_MS)
             .setAutoCancel(true)
             .setContentIntent(openAppPending)
 
@@ -106,15 +109,19 @@ class SystemAlertNotifier(context: Context) {
                     pending(EchoGuardActionReceiver.ACTION_COMPLETE_TASK))
             }
         }
+        actions.open(event.id)
         runCatching { notificationManager.notify(tag, ALERT_NOTIFICATION_ID, builder.build()) }
+            .onFailure { actions.revoke(event.id) }
     }
 
     fun cancel(eventId: String) {
+        actions.revoke(eventId)
         runCatching { notificationManager.cancel(ALERT_PREFIX + eventId, ALERT_NOTIFICATION_ID) }
     }
 
     /** Keep the foreground service notification visible even when all transcripts are cleared. */
     fun clearAlerts() {
+        actions.clear()
         runCatching {
             notificationManager.activeNotifications.filter {
                 it.id == ALERT_NOTIFICATION_ID && it.tag?.startsWith(ALERT_PREFIX) == true

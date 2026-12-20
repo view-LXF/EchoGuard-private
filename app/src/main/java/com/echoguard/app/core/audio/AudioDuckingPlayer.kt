@@ -301,15 +301,19 @@ class AudioDuckingPlayer(context: Context, private val onError: (String) -> Unit
             }) { track.play() }
             if (!started) return
             var offset = 0
-            while (offset < samples.size && requests.isCurrent(request)) {
+            while (offset < samples.size && requests.isCurrent(request) && canPlay()) {
                 val n = track.write(samples, offset, minOf(3200, samples.size - offset))
                 check(n > 0) { "音频设备已断开" }
                 offset += n
             }
             val expectedFrames = offset / if (stereo) 2 else 1
             val deadline = android.os.SystemClock.elapsedRealtime() + expectedFrames * 1000L / rate + 1500
-            while (requests.isCurrent(request) && track.playbackHeadPosition < expectedFrames &&
+            while (requests.isCurrent(request) && canPlay() && track.playbackHeadPosition < expectedFrames &&
                 android.os.SystemClock.elapsedRealtime() < deadline) delay(20)
+            if (!requests.isCurrent(request) || !canPlay()) {
+                runCatching { track.pause() }
+                runCatching { track.flush() }
+            }
         } finally {
             requests.finishTrack(request)
             runCatching { track.stop() }; runCatching { track.release() }

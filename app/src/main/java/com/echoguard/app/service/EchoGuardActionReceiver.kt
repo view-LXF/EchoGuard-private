@@ -16,6 +16,10 @@ class EchoGuardActionReceiver : BroadcastReceiver() {
         val app = context.applicationContext as? EchoGuardApplication ?: return
         val repo = app.repository
         val eventId = intent.getStringExtra(EXTRA_EVENT_ID)?.takeIf { it.isNotBlank() } ?: return
+        if (!repo.acceptsNotificationAction(eventId)) {
+            Toast.makeText(context, "该提醒已失效，未更改任务", Toast.LENGTH_SHORT).show()
+            return
+        }
         when (intent.action) {
             ACTION_REPLAY_5S -> repo.replayEventAudio(eventId, useEnhanced = false)
             ACTION_FALSE_POSITIVE -> repo.submitEventFeedback(eventId, isAccurate = false)

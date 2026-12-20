@@ -9,6 +9,25 @@ import org.junit.Test
  * 15 秒内存级环形音频缓存（声音行车记录仪）单元测试。
  */
 class CircularAudioBufferTest {
+    @Test fun lateReadCannotRefillAClearedBufferOrCrossARecallBoundary() {
+        val ring = CircularAudioBuffer(sampleRateHz = 4, capacitySeconds = 2)
+        val old = ring.inputGeneration
+        ring.writeCaptured(shortArrayOf(1, 2, 3), old)
+        ring.startRecallWindow()
+        assertEquals(null, ring.writeCaptured(shortArrayOf(4), old))
+        assertArrayEquals(ShortArray(0), ring.readCallWindow(7000))
+        val next = ring.inputGeneration
+        ring.writeCaptured(shortArrayOf(5, 6), next)
+        assertArrayEquals(shortArrayOf(5, 6), ring.readCallWindow(7000))
+        assertArrayEquals(shortArrayOf(1, 2, 3, 5, 6), ring.readLastMillis(7000))
+        ring.clear()
+        assertEquals(null, ring.writeCaptured(shortArrayOf(7), next))
+        assertEquals(0L, ring.samplePosition())
+        val fresh = ShortArray(12) { it.toShort() }
+        ring.writeCaptured(fresh, ring.inputGeneration)
+        assertArrayEquals(fresh.takeLast(4).toShortArray(), ring.readCallWindow(1000))
+    }
+
 
     @Test
     fun `ring buffer allocates exact 15s memory and overwrites old samples`() {

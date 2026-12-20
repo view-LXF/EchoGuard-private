@@ -12,6 +12,51 @@ class AlertResolutionTest {
     private val event = AlertEvent("e", "听到目标", target.id, target.keyword, "请 D29 号取餐",
         .72f, MatchLevel.FUZZY_SUSPECT, timestampMs = 500L, detectedTask = target)
 
+    @Test fun deferredDeliveryRechecksSourceModeAndCategory() {
+        val high = event.copy(level = MatchLevel.HIGH_CONFIDENCE)
+        for (mode in listOf(MonitoringMode.CONTINUOUS, MonitoringMode.FIRST_HIT, MonitoringMode.TIMED)) {
+            assertTrue(high.mayDeliver(tasks, 5999, true, mode) { true })
+            assertFalse(high.mayDeliver(tasks, 6000, true, mode) { true })
+            assertFalse(high.mayDeliver(tasks, 500, false, mode) { true })
+            assertFalse(high.mayDeliver(tasks, 500, true, mode) { false })
+            for (next in listOf(target.copy(), target.copy(keyword = "D30"), target.copy(isActive = false))) {
+                assertFalse(high.hasLiveSource(listOf(unrelated, next), 1000))
+                assertFalse(high.mayDeliver(listOf(unrelated, next), 1000, true, mode) { true })
+            }
+        }
+        val manual = target.copy(manualReviewOnly = true)
+        assertFalse(high.copy(detectedTask = manual).mayDeliver(listOf(manual), 1000, true,
+            MonitoringMode.CONTINUOUS) { true })
+        assertTrue(event.copy(detectedTask = manual).mayDeliver(listOf(manual), 1000, true,
+            MonitoringMode.QUIET_WAIT) { true })
+        assertFalse(high.mayDeliver(tasks, 1000, true, MonitoringMode.QUIET_WAIT) { true })
+        assertTrue(high.copy(silentByChoice = true).mayDeliver(tasks, 1000, true, MonitoringMode.QUIET_WAIT) { true })
+        assertTrue(high.copy(level = MatchLevel.HAZARD_SIREN).hasLiveSource(emptyList(), 7000))
+        assertTrue(high.copy(provenance = DataProvenance.DEMO_SIMULATION).hasLiveSource(emptyList(), 7000))
+    }
+
+    @Test fun notificationDeadlineDoesNotDisableHistory() {
+        var elapsed = 10L
+        val window = NotificationActions { elapsed }
+        window.open("first")
+        elapsed += 14999L
+        assertTrue(window.valid("first"))
+        window.open("second")
+        elapsed++
+        assertFalse(window.valid("first"))
+        assertTrue(window.valid("second"))
+        assertNotNull(event.resolve(AlertAction.COMPLETE, tasks, 5999))
+        window.revoke("second")
+        assertFalse(window.valid("second"))
+        window.open("third")
+        elapsed -= 1
+        assertFalse(window.valid("third"))
+        window.open("fourth")
+        window.clear()
+        assertFalse(window.valid("fourth"))
+        assertFalse(window.valid("unknown"))
+    }
+
     @Test fun staleIdsCannotAlterEditedOrReusedTasks() {
         listOf(target.copy(keyword = "D30"), target.copy(createdAtMs = 1000),
             target.copy(category = TaskCategory.CUSTOM), target.copy(expiresAtMs = 6001),

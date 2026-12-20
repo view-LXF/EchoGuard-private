@@ -209,6 +209,7 @@ class EchoGuardAudioService : Service() {
                         repo.setInputRoute(label, monitorToken)
                         var emptyReads = 0
                         while (isActive && requestHeadset == repo.uiState.value.isScoFallbackActive) {
+                            val generation = repo.inputGeneration()
                             val count = recorder.read(buffer, 0, buffer.size)
                             ensureActive()
                             emptyReads = checkedEmptyReads(count, emptyReads)
@@ -216,7 +217,7 @@ class EchoGuardAudioService : Service() {
                                 delay(50)
                                 continue
                             }
-                            repo.captureAudioFrame(buffer, count, monitorToken)?.let { frame ->
+                            repo.captureAudioFrame(buffer, count, monitorToken, generation)?.let { frame ->
                                 if (queue.trySend(frame).isFailure) frame.samples.fill(0)
                             }
                         }

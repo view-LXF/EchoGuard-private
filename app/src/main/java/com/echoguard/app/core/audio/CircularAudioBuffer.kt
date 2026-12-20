@@ -27,6 +27,32 @@ class CircularAudioBuffer(
     private var writeIndex: Int = 0
     private var totalWrittenSamples: Long = 0L
 
+    @Volatile internal var inputGeneration: Long = 0L
+        private set
+    private var recallStart = 0L
+
+    // Snapshot before the blocking recorder read. A frame arriving after clear
+    // or a queue change cannot put pre-change samples into the new recall window.
+    @Synchronized
+    internal fun writeCaptured(samples: ShortArray, generation: Long): Long? {
+        if (generation != inputGeneration) return null
+        write(samples)
+        return totalWrittenSamples
+    }
+
+    @Synchronized
+    internal fun startRecallWindow() {
+        recallStart = totalWrittenSamples
+        inputGeneration++
+    }
+
+    @Synchronized
+    internal fun readCallWindow(durationMs: Long): ShortArray {
+        if (durationMs <= 0L) return ShortArray(0)
+        val start = maxOf(recallStart, totalWrittenSamples - durationMs * sampleRateHz / 1000L)
+        return readRange(start, totalWrittenSamples)
+    }
+
     @Synchronized
     fun samplePosition(): Long = totalWrittenSamples
 
@@ -172,6 +198,7 @@ class CircularAudioBuffer(
         blockPeaks.fill(-1)
         writeIndex = 0
         totalWrittenSamples = 0L
+        startRecallWindow()
     }
 
     companion object {
