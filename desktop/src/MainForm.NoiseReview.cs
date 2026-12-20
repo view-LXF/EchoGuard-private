@@ -187,7 +187,7 @@ namespace EchoGuardDesktop
                     Ui(delegate { PushFullState(false); });
                     try
                     {
-                        var review = NoiseReviewPipeline.Run(req.Primary, req.Raw, numeric, NowMs(), _vosk.TranscribePrimaryPcm, _vosk.TranscribePrimaryAlternatives);
+                        var review = NoiseReviewPipeline.Run(req.Primary, req.Raw, numeric, NowMs(), _vosk.TranscribePrimaryPcm, _vosk.TranscribePrimaryAlternatives, allTasks: req.Tasks);
                         var match = review.Match;
                         if (match != null && !handled.Contains(match.Task.Id) && MonotonicMs() - now <= 6000 && IsReviewStillRelevant(req))
                         {

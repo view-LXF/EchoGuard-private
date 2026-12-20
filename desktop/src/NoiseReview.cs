@@ -90,18 +90,22 @@ namespace EchoGuardDesktop
     }
     public static class NoiseReviewPipeline {
         public static NoiseReviewResult Run(string primary,short[] raw,IList<WatchTask> tasks,long now,
-            Func<short[],string> transcribe,Func<short[],IList<string>> alternatives,bool strictQueue=true) {
+            Func<short[],string> transcribe,Func<short[],IList<string>> alternatives,bool strictQueue=true,
+            IList<WatchTask> allTasks=null) {
             short[] filtered=null;
             try {
                 filtered=NoiseReviewFilter.Process(raw);
                 var result=new NoiseReviewResult();
                 result.ReviewedText=transcribe(filtered);
-                string unclear = strictQueue ? QueueNumberMatcher.CustomerHundredsCode(primary, true) : null;
-                if (unclear != null) {
-                    // Do not fall through to alternatives if the denoised call conflicts.
-                    result.Match=QueueNumberMatcher.ReviewHundreds(unclear,result.ReviewedText,tasks,now);
-                    if(result.Match!=null)result.Path="denoise";
-                    return result;
+                if (strictQueue) {
+                    // All active tickets can veto a collision, even outside the decoder batch.
+                    // Only a ticket in the scheduled batch may receive a new review.
+                    var extra = QueueNumberMatcher.ReviewHundreds(primary, result.ReviewedText, allTasks ?? tasks, now);
+                    if (extra != null && tasks.Contains(extra.Task)) {
+                        result.Match = extra;
+                        result.Path = "denoise";
+                        return result;
+                    }
                 }
                 result.Match=NoiseReviewPolicy.Choose(primary,result.ReviewedText,tasks,now,strictQueue);
                 if(result.Match!=null){result.Path="denoise";return result;}

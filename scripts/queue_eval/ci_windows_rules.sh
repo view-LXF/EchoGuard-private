@@ -7,6 +7,8 @@ trap 'rm -rf -- "$scratch"' EXIT
 source_files=(EchoGuardDspAndAi AuthenticatedSyncCodec QueueNumberMatcher SpeechEventTracker DialectReviewPolicy NoiseReview)
 for version in before current; do
     sources=()
+    defines=()
+    if [[ $version == before ]]; then defines+=(-define:PAIR_BASELINE); fi
     for name in "${source_files[@]}"; do
         file="desktop/src/$name.cs"
         if [[ $version == before ]]; then
@@ -15,7 +17,7 @@ for version in before current; do
         fi
         sources+=("$file")
     done
-    mcs -langversion:latest -r:System.Core -r:System.Web.Extensions -out:"$scratch/$version.exe" \
+    mcs "${defines[@]}" -langversion:latest -r:System.Core -r:System.Web.Extensions -out:"$scratch/$version.exe" \
         "${sources[@]}" desktop/tests/QueuePairRegression.cs
     mono "$scratch/$version.exe" "$version"
 done

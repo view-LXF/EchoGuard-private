@@ -86,6 +86,43 @@ namespace EchoGuardDesktop
                 Check(NoiseReviewPipeline.Run(noisy, new short[800], tasks, 0, pcm => noisy,
                     pcm => new[] { "请B200号顾客" }, true).Match == null, "competing ticket");
             }
+            foreach (var weak in new[] { "啊", "嗯", "医", "弟", "比比", "请比" })
+            {
+                string phrase = "请" + weak + "二百领悟号顾客";
+                foreach (string letter in new[] { "A", "N", "E", "D", "B" })
+                {
+                    Check(Review(letter+"205", phrase, phrase, "", true).Match == null, "weak prefix recovery");
+                    var wrong = Ticket(letter+"200");
+                    Check(QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(phrase, wrong)) == null,
+                        "truncated weak prefix");
+                }
+            }
+            foreach (var phrase in new[] { noisy+"，谢谢", "请比二百领悟号", "请比二百领悟领悟号顾客" })
+            {
+                var shorter = Ticket("B200");
+                Check(QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(phrase, shorter)) == null,
+                    "truncated shorter reading");
+                Check(Review("B200", phrase, "请B200号顾客", "请B200号顾客", true).Match == null, "truncated review");
+                Check(Early(shorter, phrase+"，请B200号顾客取餐") == 1, "separate B200 customer");
+            }
+#if !PAIR_BASELINE
+            var batch = new[] { b, Ticket("A31"), Ticket("A32"), Ticket("A33"), Ticket("A34"),
+                Ticket("A35"), Ticket("A36"), Ticket("A37") };
+            var all = new List<WatchTask>(batch) { Ticket("B200") };
+            Check(NoiseReviewPipeline.Run(noisy, new short[800], batch, 100, pcm => noisy,
+                pcm => new string[0], true, all).Match == null, "ninth active ticket");
+            all[8].ExpiresAtMs = 100;
+            Check(Manual(NoiseReviewPipeline.Run(noisy, new short[800], batch, 100, pcm => noisy,
+                pcm => new string[0], true, all).Match), "expired competing ticket");
+            b.ExpiresAtMs = 100;
+            Check(NoiseReviewPipeline.Run(noisy, new short[800], batch, 100, pcm => noisy,
+                pcm => new string[0], true, all).Match == null, "expired B205");
+            b.ExpiresAtMs = null;
+#endif
+            var gate = Ticket("12B");
+            gate.Category = TaskCategory.STATION_GATE;
+            Check(Manual(NoiseReviewPipeline.Run(noisy, new short[800], new[] { gate }, 0, pcm => noisy,
+                pcm => new[] { "请到12B检票口" }, true).Match), "unrelated gate review");
             b.HighThreshold = .72f;
             Check(Manual(NoiseReviewPipeline.Run(noisy, new short[800], new[] { b }, 0, pcm => noisy,
                 pcm => new string[0], true).Match), "low high threshold");

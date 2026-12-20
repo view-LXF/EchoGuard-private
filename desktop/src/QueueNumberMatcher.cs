@@ -75,7 +75,7 @@ namespace EchoGuardDesktop
             public string Prefix, Digits, Suffix;
             public bool IsDestinationContext, IsCasualContext;
             public bool IsRightBoundaryClosed;
-            internal bool IsQueuePlace, IsDirectedFragment, HasCallAction, HasCallEvidence, IsBareCall;
+            internal bool IsQueuePlace, IsDirectedFragment, HasCallAction, HasCallEvidence, IsBareCall, HasUnparsedEnding;
             public bool IsContextualNonIdentifier(WatchTask task)
             {
                 return IsCasualContext || (IsDestinationContext && task.Category != TaskCategory.STATION_GATE) ||
@@ -196,6 +196,8 @@ namespace EchoGuardDesktop
                     IsQueuePlace = place, IsDirectedFragment = directed && Regex.IsMatch(queueTail, @"^号?[\s，。！？、,.!?]*$"),
                     IsBareCall = prefix.Length == 0 && suffix.Length == 0 && BareQueueLead.IsMatch(before) &&
                         (action || queueTail.StartsWith("号", StringComparison.Ordinal)),
+                    HasUnparsedEnding = run.Value.EndsWith("百", StringComparison.Ordinal) &&
+                        Regex.IsMatch(trimmedAfter, @"^领\s*悟"),
                     HasCallAction = action && !counter.Success && !inferredD,
                     HasCallEvidence = !inferredD && (action || CompleteCall.IsMatch(queueTail)),
                     IsRightBoundaryClosed = (prefix.Length == 0 && suffix.Length == 0 ? ClosedBareNumberTail : ClosedNumberTail).IsMatch(tail) });
@@ -303,24 +305,20 @@ namespace EchoGuardDesktop
         // it is an ordinary word. In particular 二十领悟 must never become 25.
         // Decode a spoken prefix before looking at any tasks. No missing letters.
         static readonly Regex CustomerHundreds = new Regex(
-            @"\A[请情](?<letter>[A-Za-z]|[\u4e00-\u9fff]{1,3})" +
+            @"\A[请情](?<letter>[A-Za-z]|比|艾尺)" +
             @"(?<number>[一二两三四五六七八九]百(?:领悟|零五)|[1-9]05)[号好](?:顾客|客人|旅客|患者)" +
             @"(?:请?(?:到|来|去|前往)?(?:前台|柜台|窗口)?(?:聚餐|" + ServiceAction + @"))?[。！.!]?\z");
 
-        internal static string CustomerHundredsCode(string text, bool requireUnclear)
+        static string CustomerHundredsCode(string text, bool requireUnclear)
         {
             if (string.IsNullOrWhiteSpace(text) ||
                 (requireUnclear && text.IndexOf('悟') < 0)) return null;
             var match = CustomerHundreds.Match(Regex.Replace(text, @"\s+", ""));
             if (!match.Success) return null;
             string letter = match.Groups["letter"].Value;
-            if (!Regex.IsMatch(letter, "^[A-Za-z]$"))
-            {
-                int consumed;
-                string prefix = MatchSpokenLetterPrefix(letter, out consumed);
-                if (consumed != letter.Length || prefix.Length != 1) return null;
-                letter = prefix;
-            }
+            // Broad aliases such as 啊, 医 and 弟 are too weak for this extra recovery.
+            if (letter == "比") letter = "B";
+            if (letter == "艾尺") letter = "H";
             string digits = ParseChineseNumber(match.Groups["number"].Value.Replace("领悟", "零五"));
             return digits == null ? null : letter.ToUpperInvariant() + digits;
         }
@@ -328,9 +326,12 @@ namespace EchoGuardDesktop
         // Only the denoised review path may ask for confirmation. These are two
         // readings of one utterance by the same recognizer, not independent votes.
         internal static PinyinFuzzyMatcher.MatchResult ReviewHundreds(
-            string code, string denoised, IList<WatchTask> tasks, long now)
+            string primary, string denoised, IList<WatchTask> tasks, long now)
         {
-            if (code != CustomerHundredsCode(denoised, false)) return null;
+            string code = CustomerHundredsCode(primary, true);
+            if (code == null || code != CustomerHundredsCode(denoised, false)) return null;
+            string letter = code.Substring(0, 1), digitsOnly = code.Substring(1);
+            string shorter = digitsOnly.Substring(0, 1) + "00";
             WatchTask selected = null;
             foreach (var task in tasks)
             {
@@ -343,8 +344,8 @@ namespace EchoGuardDesktop
                     if (selected != null) return null;
                     selected = task;
                 }
-                else if ((prefix.Length == 0 || prefix == code.Substring(0, 1)) &&
-                         (digits.TrimStart('0') == code.Substring(1) || digits.TrimStart('0') == code[1] + "00"))
+                else if ((prefix.Length == 0 || prefix == letter) &&
+                         (digits.TrimStart('0') == digitsOnly || digits.TrimStart('0') == shorter))
                     return null; // competing ticket or the truncated hundreds reading
             }
             if (selected == null) return null;
@@ -362,12 +363,10 @@ namespace EchoGuardDesktop
             WatchTask task = match.Task;
             Match t = StrictQueueTarget(task);
             if (t == null) return match;
-            // The partial hundreds reading must not alert the owner of the shorter ticket.
-            if (CustomerHundredsCode(match.MatchedSnippet, true) != null) return null;
             string prefix = t.Groups[1].Value.ToUpperInvariant();
             bool found = false;
             foreach (Number n in Extract(match.MatchedSnippet ?? "")) {
-                if (n.IsContextualNonIdentifier(task) || n.Prefix != prefix || n.Suffix.Length != 0 ||
+                if (n.HasUnparsedEnding || n.IsContextualNonIdentifier(task) || n.Prefix != prefix || n.Suffix.Length != 0 ||
                     n.Digits != t.Groups[2].Value) continue;
                 if (n.HasCallEvidence && !n.IsDirectedFragment) return match;
                 found = true;
@@ -397,7 +396,6 @@ namespace EchoGuardDesktop
         {
             Match target = StrictQueueTarget(task);
             if (target == null) return true;
-            if (CustomerHundredsCode(primary, true) != null) return false;
             string prefix = target.Groups[1].Value.ToUpperInvariant(), digits = target.Groups[2].Value;
             Predicate<Number> complete = n => ReviewableCall(n, task) && n.Prefix == prefix &&
                 n.Digits == digits && n.Suffix.Length == 0;
@@ -407,6 +405,8 @@ namespace EchoGuardDesktop
             // An independent complete call in the same sentence takes precedence.
             var spoken = Extract(primary);
             if (spoken.Exists(complete)) return true;
+            // Protect a truncated X200 even outside the much narrower X205 recovery grammar.
+            if (spoken.Exists(n => n.HasUnparsedEnding && n.Prefix == prefix && n.Digits == digits)) return false;
             if (OnlyNamesPlace(spoken, task, prefix, digits, "")) return false;
             if (consensus && HasConflictingIdentifier(primary, task)) return false;
             foreach (var n in spoken) {
