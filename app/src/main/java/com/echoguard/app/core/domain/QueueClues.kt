@@ -1,5 +1,7 @@
 package com.echoguard.app.core.domain
 
+import java.util.concurrent.CancellationException
+
 /**
  * Explicit, on-screen recall. Neither recognizer receives a watched number. Only short
  * identifiers with a call context leave the decoder. This type cannot dispatch an alert.
@@ -9,7 +11,8 @@ data class QueueClues internal constructor(
     val secondary: List<String>?,
     val signal: Signal,
     val windowMs: Long,
-    val expiresAtMs: Long
+    val expiresAtMs: Long,
+    val secondaryFailed: Boolean = false
 ) {
     enum class Signal { ZERO, LOW, PRESENT }
 
@@ -20,9 +23,15 @@ data class QueueClues internal constructor(
     val hasUnresolved: Boolean get() = codes.isNotEmpty() && (codes.size > 1 || shared == null)
     val hint: String get() = when {
         signal == Signal.ZERO -> "没有收到声音。若周围有声，请检查麦克风开关。"
+        secondaryFailed && codes.isEmpty() -> "主识别没读清排号，辅助识别未完成。请看叫号屏。"
+        secondaryFailed -> "辅助识别未完成。主识别的读法仅供参考，请看叫号屏。"
         codes.isEmpty() && signal == Signal.LOW -> "收音很轻。若正在叫号，请靠近广播或移开遮挡。"
         codes.isEmpty() -> "没读清排号，仍可能叫过。请查看叫号屏。"
-        shared?.firstOrNull()?.isDigit() == true -> "两路只核对到相同数字，字母无法确认。请看叫号屏。"
+        shared?.firstOrNull()?.isDigit() == true -> when (codes.count { it.first().isLetter() }) {
+            2 -> "两路读到的字母不同，只有数字相同。请看叫号屏。"
+            1 -> "只有一路读到字母，数字相同。请看叫号屏。"
+            else -> "两路读到的数字相同，都没读到字母。请看叫号屏。"
+        }
         shared != null -> "两路读法相同，仍可能听错。请以现场叫号为准。"
         codes.size > 1 -> "读到了不同号码，不能确认。请看叫号屏。"
         else -> "只有一路读到排号，不能确认字母和数字。请看叫号屏。"
@@ -113,9 +122,20 @@ data class QueueClues internal constructor(
                 val silent = signal == Signal.ZERO
                 val one = if (silent) emptyList() else extract(first(pcm))
                 checkActive()
-                val two = if (silent) null else second?.let { extract(it(pcm)) }
-                checkActive()
-                return QueueClues(one, two, signal, pcm.size / 16L, startedMs + LIFETIME_MS)
+                var failed = false
+                val secondaryText = if (silent || second == null) null else try {
+                    second(pcm)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    // A failed optional decoder must not erase a valid primary clue.
+                    // Do not include the exception or transcript in the result.
+                    failed = true
+                    null
+                }
+                checkActive() // A changed session or expired request invalidates both readings.
+                val two = secondaryText?.let { extract(it) }
+                return QueueClues(one, two, signal, pcm.size / 16L, startedMs + LIFETIME_MS, failed)
             } finally {
                 part?.fill(0)
                 samples.fill(0)

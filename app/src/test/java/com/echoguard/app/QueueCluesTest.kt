@@ -98,6 +98,60 @@ class QueueCluesTest {
         assertEquals("025",QueueClues.sharedReading(listOf("B025"),listOf("025")))
     }
 
+    @Test fun missingAndConflictingLettersNeverSelectAPrefix() {
+        fun pair(a: String, b: String) = QueueClues.read(ShortArray(8_000) { 120 }, 0L, {},
+            { "请" + a + "号顾客" }, { "请" + b + "号顾客" })
+        for ((a, b, reason) in listOf(Triple("A38", "H38", "字母不同"), Triple("A38", "38", "只有一路"),
+            Triple("38", "H38", "只有一路"), Triple("38", "38", "都没读到字母"))) {
+            val clue = pair(a, b)
+            assertEquals("38", clue.shared)
+            assertTrue(clue.hint, clue.hint.contains(reason))
+            assertEquals(a != b, clue.hasUnresolved)
+            assertFalse(clue.secondaryFailed)
+        }
+        assertNull(pair("A038", "H38").shared)
+    }
+
+    @Test fun optionalDecoderFailureKeepsOnlyUnconfirmedPrimaryUntilTheOriginalDeadline() {
+        val pcm = ShortArray(112_000) { 400 }
+        var window: ShortArray? = null
+        val clue = QueueClues.read(pcm, 500L, {}, { "请A38号顾客" }, {
+            window = it
+            error("private decoder details")
+        })
+        assertTrue(clue.secondaryFailed)
+        assertTrue(clue.hasUnresolved)
+        assertNull(clue.shared)
+        assertNull(clue.secondary)
+        assertEquals(listOf("A38"), clue.primary)
+        assertTrue(clue.hint.contains("辅助识别未完成"))
+        assertFalse(clue.toString().contains("private"))
+        assertEquals(0L, clue.remainingMs(15500L))
+        assertTrue(pcm.all { it == 0.toShort() })
+        assertTrue(window!!.all { it == 0.toShort() })
+        val empty = QueueClues.read(ShortArray(8_000) { 140 }, 0L, {}, { "" }, { error("failed") })
+        assertFalse(empty.hasUnresolved)
+        assertTrue(empty.hint.contains("没读清"))
+        assertTrue(empty.hint.contains("未完成"))
+    }
+
+    @Test fun cancellationAndExpiredSessionWinOverPartialAnswers() {
+        val cancelled = ShortArray(8_000) { 300 }
+        assertThrows(java.util.concurrent.CancellationException::class.java) {
+            QueueClues.read(cancelled, 0L, {}, { "请H38号顾客" },
+                { throw java.util.concurrent.CancellationException() })
+        }
+        assertTrue(cancelled.all { it == 0.toShort() })
+        val expired = ShortArray(8_000) { 300 }
+        var active = true
+        val failure = assertThrows(IllegalStateException::class.java) {
+            QueueClues.read(expired, 0L, { check(active) { "expired" } }, { "请H38号顾客" },
+                { active = false; error("failed") })
+        }
+        assertEquals("expired", failure.message)
+        assertTrue(expired.all { it == 0.toShort() })
+    }
+
     @Test fun keepExtraHistoryOnlyAfterAQuietTailWithClearContrast() {
         fun recent(body: Int, tail: Int): ShortArray =
             ShortArray(7 * 16_000) { (if (it < 5 * 16_000) body else tail).toShort() }
