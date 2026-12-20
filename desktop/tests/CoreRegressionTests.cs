@@ -33,6 +33,19 @@ namespace EchoGuardDesktop
                         String.Join(",", parsed.ConvertAll(c => c.Keyword).ToArray()));
                 }
             });
+            Test("short and compound queue identifiers also obey corrections and destinations", delegate {
+                var other = new WatchTask { Id="next", Keyword="B39", Category=TaskCategory.QUEUE_NUMBER };
+                foreach (string code in new[]{"A1","AB38","38A"}) {
+                    var task = new WatchTask { Id=code, Keyword=code, Category=TaskCategory.QUEUE_NUMBER };
+                    var old = "请" + code + "号顾客，改为B39号取餐";
+                    var next = "请B39号顾客，改为" + code + "号取餐";
+                    Check(QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(old,task)) == null, old);
+                    Check(QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(next,other)) == null, next);
+                    var hit = QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber(next,task));
+                    Check(hit != null && hit.Level == MatchLevel.HIGH_CONFIDENCE, next + " missing");
+                    Check(QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber("请到"+code+"号窗口",task)) == null, code);
+                }
+            });
             Test("service corrections withdraw only the superseded ticket", delegate {
                 foreach (var row in new[] {
                     new[]{"请A38号顾客改为B38号去窗口办理", "B38"},

@@ -10,7 +10,7 @@ internal object QueueDelivery {
     private val spacedLetter = Regex("""(?<=[A-Za-z])[\s·•・.‐–—-]+(?=[0-9零〇幺一二两三四五六七八九十百千万])""")
 
     private fun mentions(text: String, task: WatchTask): List<QueueNumberMatcher.SpokenNumber> {
-        val code = QueueGuard.key(task) ?: return emptyList()
+        val code = QueueNumberMatcher.ticketCode(task) ?: return emptyList()
         return QueueNumberMatcher.extract(text).filter { it.prefix + it.digits + it.suffix == code }
     }
 
@@ -29,8 +29,8 @@ internal object QueueDelivery {
     internal fun assess(candidate: MatchEvaluation, requireEvidence: Boolean,
         protectBare: Boolean = true): MatchEvaluation? {
         val match = QueueGuard.primary(candidate) ?: return null
-        val code = QueueGuard.key(match.task) ?: return match
-        val bare = protectBare && code.first().isDigit()
+        val code = QueueNumberMatcher.ticketCode(match.task) ?: return match
+        val bare = protectBare && code.all(Char::isDigit)
         val found = mentions(match.matchedSnippet, match.task)
         val calls = found.filterNot {
             (protectBare && it.withdrawn) || it.hasPlaceSuffix || it.repeatedPlaceMarker ||

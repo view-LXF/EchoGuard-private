@@ -66,6 +66,7 @@ import kotlinx.coroutines.withContext
 import com.echoguard.app.core.ai.ProbeResult
 import com.echoguard.app.core.domain.TaskCategory
 import com.echoguard.app.core.domain.WatchTask
+import com.echoguard.app.core.domain.sameKeywordAs
 import com.echoguard.app.core.domain.applyTaskEdit
 import com.echoguard.app.core.sensor.PocketModeSensorController
 import com.echoguard.app.core.sync.CrossDeviceSyncBus
@@ -1850,13 +1851,14 @@ class EchoGuardRepository(context: Context) {
 
     @Synchronized
     private fun ensurePitchTask(keyword: String, category: TaskCategory) {
-        val exists = _uiState.value.tasks.any { it.keyword.equals(keyword, ignoreCase = true) }
+        val now = System.currentTimeMillis()
+        val exists = _uiState.value.tasks.any { !it.isExpired(now) && it.sameKeywordAs(keyword, category) }
         if (!exists) {
             addWatchTask(keyword, category, 60, "路演演示热词")
         } else {
             _uiState.update { state ->
                 state.copy(tasks = state.tasks.map {
-                    if (it.keyword.equals(keyword, ignoreCase = true)) it.copy(isActive = true) else it
+                    if (!it.isExpired(now) && it.sameKeywordAs(keyword, category)) it.copy(isActive = true) else it
                 })
             }
             reconcileTaskAlerts()
@@ -1978,13 +1980,13 @@ internal fun selectedForRemoval(current: List<WatchTask>, requested: List<WatchT
 internal fun restoredTasks(current: List<WatchTask>, removed: List<WatchTask>, nowMs: Long): List<WatchTask> {
     val live = current.filterNot { it.isExpired(nowMs) }
     return removed.filter { old ->
-        !old.isExpired(nowMs) && live.none { it.id == old.id || it.keyword.equals(old.keyword, ignoreCase = true) }
+        !old.isExpired(nowMs) && live.none { it.id == old.id || it.sameKeywordAs(old.keyword, old.category) }
     }.map { it.copy() } + live
 }
 
 internal fun addOrRenewTask(current: List<WatchTask>, added: WatchTask, nowMs: Long): List<WatchTask> {
     val live = current.filterNot { it.isExpired(nowMs) }
-    val existing = live.firstOrNull { it.keyword.equals(added.keyword, ignoreCase = true) }
+    val existing = live.firstOrNull { it.sameKeywordAs(added.keyword, added.category) }
         ?: return listOf(added) + live
     return live.map { task ->
         if (task !== existing) task

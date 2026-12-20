@@ -75,6 +75,12 @@ data class WatchTask(
     }
 }
 
+internal fun WatchTask.sameKeywordAs(word: String, type: TaskCategory): Boolean {
+    if (keyword.equals(word, ignoreCase = true)) return true
+    val code = QueueNumberMatcher.ticketCode(this) ?: return false
+    return code == QueueNumberMatcher.ticketCode(word, type)
+}
+
 /** Only the fields owned by the editor can make a draft stale. */
 internal fun WatchTask.matchesDraft(source: WatchTask): Boolean =
     id == source.id && keyword == source.keyword && category == source.category &&
@@ -106,7 +112,7 @@ fun applyTaskEdit(
         else -> nowMs + ttlMinutes * 60_000L
     }
 
-    val duplicate = live.firstOrNull { it.id != taskId && it.keyword.equals(cleaned, ignoreCase = true) }
+    val duplicate = live.firstOrNull { it.id != taskId && it.sameKeywordAs(cleaned, newCategory) }
     if (duplicate != null) {
         return live.mapNotNull { item ->
             when (item.id) {
@@ -126,7 +132,7 @@ fun applyTaskEdit(
         if (item.id != taskId) {
             item
         } else {
-            val sameKeyword = item.keyword.equals(cleaned, ignoreCase = true)
+            val sameKeyword = item.sameKeywordAs(cleaned, newCategory)
             item.copy(
                 keyword = cleaned,
                 category = newCategory,

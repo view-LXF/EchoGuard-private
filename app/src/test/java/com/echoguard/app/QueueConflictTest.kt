@@ -48,6 +48,18 @@ class QueueConflictTest {
         assertEquals(1, tracker.advance(25000, false, true).size)
     }
 
+    @Test fun shortAndCompoundTicketsObeyFinalCorrectionsAndNeverNameAWindow() {
+        for (code in listOf("A1", "AB38", "38A")) {
+            val old = "请${code}号顾客，改为B39号取餐"
+            val next = "请B39号顾客，改为${code}号取餐"
+            assertNull(old, direct(code, old))
+            assertEquals(old, MatchLevel.HIGH_CONFIDENCE, direct("B39", old))
+            assertNull(next, direct("B39", next))
+            assertEquals(next, MatchLevel.HIGH_CONFIDENCE, direct(code, next))
+            assertNull(code, direct(code, "请到${code}号窗口"))
+        }
+    }
+
     @Test fun aCompletedServiceCorrectionWithdrawsOnlyTheSupersededCustomer() {
         for ((text, expected) in listOf(
             "请A38号顾客改为B38号去窗口办理" to "B38",

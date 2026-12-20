@@ -39,6 +39,19 @@ class WatchTaskLifecycleTest {
         assertFalse(paused.isActive)
     }
 
+    @Test fun formattingTheSameTicketPreservesManualReviewAndMergesAliases() {
+        val a = WatchTask("a", "A38", TaskCategory.QUEUE_NUMBER, expiresAtMs = null,
+            isActive = false, manualReviewOnly = true)
+        val b = a.copy(id = "b", keyword = "B39", manualReviewOnly = false)
+        for (source in listOf(a, b)) {
+            val result = applyTaskEdit(listOf(a, b), source.id, "a-38号", a.category, 1, 0)
+            val edited = result.single { it.id == "a" }
+            assertTrue(edited.manualReviewOnly)
+            assertFalse(edited.isActive)
+            assertEquals(if (source === a) 2 else 1, result.size)
+        }
+    }
+
     @Test fun mergingPausedTasksDoesNotStartListening() {
         val keep = WatchTask("keep", "D27", TaskCategory.QUEUE_NUMBER, 0L, null)
         for (sourceOn in listOf(false, true)) for (targetOn in listOf(false, true)) {

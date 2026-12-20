@@ -73,10 +73,10 @@ object QueueGuard {
 
     // “A38号” can still become “A38号窗口”. Wait for the role or for a final hypothesis.
     fun canWakeEarly(match: MatchEvaluation): Boolean {
-        val code = key(match.task) ?: return true
+        val code = QueueNumberMatcher.ticketCode(match.task) ?: return true
         return QueueNumberMatcher.extract(match.matchedSnippet).any {
             !it.withdrawn && it.prefix + it.digits + it.suffix == code && it.hasCallAction &&
-                (code.first().isLetter() || it.numericLead == QueueNumberMatcher.NumericLead.DIRECT) &&
+                (code.any(Char::isLetter) || it.numericLead == QueueNumberMatcher.NumericLead.DIRECT) &&
                 !it.hasPlaceSuffix && !it.isContextualNonIdentifier(match.task)
         }
     }

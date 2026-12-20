@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.echoguard.app.core.domain.ExtractedTaskCandidate
 import com.echoguard.app.core.domain.HotwordSemanticParser
 import com.echoguard.app.core.domain.TaskCategory
+import com.echoguard.app.core.domain.sameKeywordAs
 import com.echoguard.app.core.domain.WatchTask
 import com.echoguard.app.state.EchoGuardRepository
 import com.echoguard.app.ui.components.EchoIcon
@@ -161,7 +162,7 @@ internal fun TaskComposer(
     val word = draft.word
     val valid = draft.valid
     val allowed = state.scenarioControl.allows(category)
-    val duplicate = state.tasks.any { it.id != initial?.id && it.keyword.equals(word, true) }
+    val duplicate = state.tasks.any { it.id != initial?.id && !it.isExpired() && it.sameKeywordAs(word, category) }
     val start = initial == null && !state.isMonitoring && state.areModelsReady && allowed
     fun submit(primary: Boolean = false) {
         val current = currentDraft()

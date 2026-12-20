@@ -59,7 +59,7 @@ class SpeechEventTracker(
         if (!strictQueue()) return true
         // First-hit monitoring stops capture irreversibly. Even an apparently
         // closed customer call can still be corrected to a different number.
-        if (waitForQueueFinal() && QueueGuard.key(item.match.task) != null) return false
+        if (waitForQueueFinal() && item.match.task.category == TaskCategory.QUEUE_NUMBER) return false
         return !item.waitForFinal && QueueGuard.canWakeEarly(item.match)
     }
 

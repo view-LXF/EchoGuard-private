@@ -43,16 +43,17 @@ namespace EchoGuardDesktop
             @"(?:^|请|轮到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|排队号码|取餐号码)(?:是|为)?)[，,、：:]*$");
         const string Customer = @"(?:顾客|旅客|乘客|患者|客人|先生|女士)";
         const string Change = @"再?(?:更正为|改为|应为)[，,、：:]*请?";
-        const string PreviousCustomer = @"(?:号" + Customer + @"?|" + Customer + @")[，,。；;、]*" + Change;
+        const string PreviousCustomer = @"(?:号" + Customer + @"?|" + Customer + ")" + ServiceAction + @"?[，,。；;、]*" + Change;
         static readonly Regex CorrectedLead = new Regex(@"[0-9零〇幺一二两三四五六七八九十百千万]" + PreviousCustomer + "$");
         static string CorrectionPrefix()
         {
-            var names = new List<string> { "[A-Za-zＡ-Ｚａ-ｚ]", "第" };
+            var names = new List<string> { "[A-Za-zＡ-Ｚａ-ｚ]{1,2}", "第" };
             for (int i = 0; i < Aliases.GetLength(0); ++i) names.Add(Regex.Escape(Aliases[i, 0]));
             return "(?:" + String.Join("|", names.ToArray()) + ")?";
         }
         static readonly Regex CorrectedTail = new Regex("^" + PreviousCustomer + CorrectionPrefix() +
-            @"[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}(?:号?" + Customer + @"(?!服务(?:窗口|柜台))|号" +
+            @"[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{1,8}[A-Za-zＡ-Ｚａ-ｚ]?(?:号?" + Customer + @"(?!服务(?:窗口|柜台))|" +
+            @"号(?:去|前往)(?:窗口|柜台)|号" +
             ServiceAction + @"(?=[，,。！？!?；;、]|$)|号(?:[，,。！？!?]*$|[，,。；;、]*" + Change + @"))");
         static readonly Regex SpacedLetter = new Regex(@"(?<=[A-Za-z])[\s·•・.‐–—-]+(?=[0-9零〇幺一二两三四五六七八九十百千万])");
         static readonly Regex Spaces = new Regex(@"\s+");
@@ -323,6 +324,13 @@ namespace EchoGuardDesktop
                 t.Groups[2].Value, t.Groups[3].Value.ToUpperInvariant());
         }
 
+        static Match DeliveryTarget(WatchTask task)
+        {
+            if (task.Category != TaskCategory.QUEUE_NUMBER) return null;
+            Match target = GetTarget(task);
+            return target.Success ? target : null;
+        }
+
         static Match StrictQueueTarget(WatchTask task)
         {
             if (task.Category != TaskCategory.QUEUE_NUMBER) return null;
@@ -334,8 +342,8 @@ namespace EchoGuardDesktop
 
         internal static bool SameTicket(WatchTask first, WatchTask second)
         {
-            var left = StrictQueueTarget(first);
-            var right = StrictQueueTarget(second);
+            var left = DeliveryTarget(first);
+            var right = DeliveryTarget(second);
             return left != null && right != null &&
                 String.Equals(left.Value, right.Value, StringComparison.OrdinalIgnoreCase);
         }
@@ -406,15 +414,17 @@ namespace EchoGuardDesktop
         {
             if (match == null) return null;
             WatchTask task = match.Task;
-            Match t = StrictQueueTarget(task);
+            Match t = DeliveryTarget(task);
             if (t == null) return match;
             string prefix = t.Groups[1].Value.ToUpperInvariant();
+            string suffix = t.Groups[3].Value.ToUpperInvariant();
+            bool bare = prefix.Length == 0 && suffix.Length == 0;
             bool found = false;
             foreach (Number n in Extract(match.MatchedSnippet ?? "")) {
-                if (n.HasUnparsedEnding || n.IsContextualNonIdentifier(task) || n.Prefix != prefix || n.Suffix.Length != 0 ||
+                if (n.HasUnparsedEnding || n.IsContextualNonIdentifier(task) || n.Prefix != prefix || n.Suffix != suffix ||
                     n.Digits != t.Groups[2].Value) continue;
-                if (n.Withdrawn || (prefix.Length == 0 && !n.DirectLead && !n.OrdinalLead)) continue;
-                if (n.HasCallEvidence && !n.IsDirectedFragment && (prefix.Length != 0 || n.DirectLead)) return match;
+                if (n.Withdrawn || (bare && !n.DirectLead && !n.OrdinalLead)) continue;
+                if (n.HasCallEvidence && !n.IsDirectedFragment && (!bare || n.DirectLead)) return match;
                 found = true;
             }
             if (!found) return null;

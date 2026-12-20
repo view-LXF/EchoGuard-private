@@ -122,17 +122,18 @@ object QueueNumberMatcher {
     // a second independent call or an incomplete correction cannot cancel it.
     private const val CHANGE = """再?(?:更正为|改为|应为)[，,、：:]*请?"""
     private const val CUSTOMER = "(?:顾客|旅客|乘客|患者|客人|先生|女士)"
-    private const val PREVIOUS = "(?:号$CUSTOMER?|$CUSTOMER)[，,。；;、]*$CHANGE"
+    private const val PREVIOUS = "(?:号$CUSTOMER?|$CUSTOMER)$SERVICE_ACTION?[，,。；;、]*$CHANGE"
     private val customerTail = Regex("^号(?:$CUSTOMER|$SERVICE_ACTION)")
     internal fun isCustomerTail(tail: String) =
         customerTail.containsMatchIn(tail) && !hasPlaceSuffix(tail)
 
     private val correctedLead = Regex("[0-9零〇幺一二两三四五六七八九十百千万]$PREVIOUS$")
-    private val correctedPrefix = aliases.keys.joinToString("|", "(?:[A-Za-zＡ-Ｚａ-ｚ]|第|", ")?", transform = { Regex.escape(it) })
+    private val correctedPrefix = aliases.keys.joinToString("|", "(?:[A-Za-zＡ-Ｚａ-ｚ]{1,2}|第|", ")?", transform = { Regex.escape(it) })
     private val correctedTail = Regex(
-        "^$PREVIOUS$correctedPrefix[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}" +
+        "^$PREVIOUS$correctedPrefix[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{1,8}[A-Za-zＡ-Ｚａ-ｚ]?" +
             // A service verb counts at a clause boundary, never inside 取餐窗口.
-            "(?:号?$CUSTOMER(?!服务(?:窗口|柜台))|号$SERVICE_ACTION(?=[，,。！？!?；;、]|$)|号(?:[，,。！？!?]*$|[，,。；;、]*$CHANGE))"
+            "(?:号?$CUSTOMER(?!服务(?:窗口|柜台))|号(?:去|前往)(?:窗口|柜台)|" +
+            "号$SERVICE_ACTION(?=[，,。！？!?；;、]|$)|号(?:[，,。！？!?]*$|[，,。；;、]*$CHANGE))"
     )
 
     private val directNumericLead = Regex(
@@ -173,6 +174,16 @@ object QueueNumberMatcher {
     }
     private fun target(task: WatchTask) = targetPattern.matchEntire(
         task.keyword.trim().removeSuffix("检票口").removeSuffix("登机口").removeSuffix("号").replace(" ", "").replace("-", ""))
+
+    // Exact ticket identity accepts all shapes the number matcher supports.
+    // Keep the narrower evidence rules used by the supplementary decoders separate.
+    internal fun ticketCode(keyword: String, category: TaskCategory): String? {
+        if (category != TaskCategory.QUEUE_NUMBER) return null
+        return keyword.trim().removeSuffix("号").replace(" ", "").replace("-", "")
+            .takeIf(targetPattern::matches)?.uppercase()
+    }
+
+    internal fun ticketCode(task: WatchTask): String? = ticketCode(task.keyword, task.category)
 
     fun isNumberTask(task: WatchTask): Boolean =
         target(task) != null &&

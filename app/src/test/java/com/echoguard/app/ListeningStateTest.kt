@@ -80,6 +80,20 @@ class ListeningStateTest {
         }
     }
 
+    @Test fun ticketFormattingCannotCreateDuplicateAlarmsOrDuplicateUndo() {
+        val existing = number.copy(manualReviewOnly = true)
+        for (spelling in listOf("A-38", "a 38号", "A38")) {
+            val added = number.copy(id = "new", keyword = spelling, expiresAtMs = 4000L)
+            val result = addOrRenewTask(listOf(existing), added, 1L).single()
+            assertEquals(existing.copy(expiresAtMs = 4000L), result)
+            assertEquals(listOf(existing), restoredTasks(listOf(existing), listOf(added), 1L))
+        }
+        for (other in listOf("A038", "B38", "38", "A38B", "AB38")) {
+            val added = number.copy(id = "new", keyword = other)
+            assertEquals(2, addOrRenewTask(listOf(existing), added, 1L).size)
+        }
+    }
+
     @Test fun addingAtExpiryStartsWithANewIdentityAndNoPriorCalibration() {
         val old = number.copy(manualReviewOnly = true, isActive = false)
         val replacement = number.copy(id = "new", keyword = "a38", expiresAtMs = 5000L)
