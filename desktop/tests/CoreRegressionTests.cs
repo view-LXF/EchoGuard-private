@@ -25,6 +25,32 @@ namespace EchoGuardDesktop
         {
             Console.OutputEncoding=new UTF8Encoding(false);
             string root=args[0];
+            Test("snapshot lifetime and task revocation use independent clocks", delegate {
+                var tasks = new List<WatchTask> { new WatchTask { Id="one", Keyword="A38",
+                    Category=TaskCategory.QUEUE_NUMBER, IsActive=true } };
+                Func<AlertEvent> sample = () => new AlertEvent { Id="id", Keyword="A38", MatchedTaskId="one",
+                    Provenance="live", TimestampMs=60000, CreatedMonoMs=1000,
+                    RawPcm=new short[] { 4, 3 }, EnhancedPcm=new short[] { 9, 8 } };
+                var e = sample();
+                short[] raw = e.RawPcm, enhanced = e.EnhancedPcm;
+                Check(!DesktopTasks.PruneSnapshot(e, tasks, "live", 15999, 999999), "wall-clock jump aged a clip");
+                Check(DesktopTasks.PruneSnapshot(e, tasks, "live", 16000, 0), "wall rollback extended a clip");
+                Check(!e.HasAudio && raw[0] == 0 && raw[1] == 0 && enhanced[0] == 0 && enhanced[1] == 0,
+                    "both views of an expired clip must be erased");
+                Check(DesktopTasks.PruneSnapshot(sample(), tasks, "live", 999, 0), "negative elapsed age");
+                var paused = sample();
+                tasks[0].IsActive = false;
+                Check(DesktopTasks.PruneSnapshot(paused, tasks, "live", 1100, 0), "paused source");
+                tasks[0].IsActive = true;
+                Check(!paused.HasAudio, "restoring a task restored deleted PCM");
+                tasks[0].Keyword = "B39";
+                Check(DesktopTasks.PruneSnapshot(sample(), tasks, "live", 1100, 0), "edited source");
+                tasks.Clear();
+                Check(DesktopTasks.PruneSnapshot(sample(), tasks, "live", 1100, 0), "deleted source");
+                var demo = sample();
+                demo.Provenance = "demo";
+                Check(!DesktopTasks.PruneSnapshot(demo, tasks, "live", 1100, 0), "demo belongs to no task");
+            });
             Test("numeric counter labels cannot become customer tickets", delegate {
                 string input = "窗口号码：３８\n取餐号：Ａ０３８\n窗口号码：Ａ０３８\n取餐号：Ｂ３２";
                 var tickets = HotwordSemanticParser.Parse(input).FindAll(c => c.Category == TaskCategory.QUEUE_NUMBER);

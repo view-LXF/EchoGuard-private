@@ -40,6 +40,16 @@ namespace EchoGuardDesktop
             tasks.RemoveAll(t => t.IsExpired(now) && string.Equals(t.Keyword, keyword, StringComparison.OrdinalIgnoreCase));
         }
 
+        internal static bool PruneSnapshot(AlertEvent alert, List<WatchTask> tasks, string liveSource,
+            long elapsed, long wallTime)
+        {
+            if (!alert.HasAudio && (alert.EnhancedPcm == null || alert.EnhancedPcm.Length == 0)) return false;
+            if (alert.AudioFresh(elapsed) && (alert.Provenance != liveSource ||
+                FindActive(tasks, alert.MatchedTaskId, alert.Keyword, wallTime) != null)) return false;
+            alert.EraseAudio();
+            return true;
+        }
+
         internal static WatchTask FindActive(List<WatchTask> tasks, string id, string keyword, long now, TaskCategory? category = null)
         {
             return tasks.Find(t => t.Id == id && t.IsActive && !t.IsExpired(now) &&
@@ -171,14 +181,30 @@ namespace EchoGuardDesktop
             }
             PostJson(new{type="MINI_MODE",mini=_mini});
         }
+        bool PruneAlertAudio(long elapsed, long wallTime)
+        {
+            bool changed = false;
+            foreach (var alert in _events) {
+                bool erased;
+                lock (_tasks) erased = DesktopTasks.PruneSnapshot(alert, _tasks, LiveSource, elapsed, wallTime);
+                if (!erased) continue;
+                changed = true;
+                if (_playingEventId == alert.Id) StopAudio();
+            }
+            return changed;
+        }
         void Maintenance() {
-            long now=NowMs();if(now-_lastMaintenance<1000)return;_lastMaintenance=now;
+            long elapsed=MonotonicMs(), now=NowMs();
+            bool erasedAny=PruneAlertAudio(elapsed, now);
+            if(elapsed-_lastMaintenance<1000) {
+                if(erasedAny) PushFullState(false);
+                return;
+            }
+            _lastMaintenance=elapsed;
             bool changed=false;
             lock(_tasks){changed=_tasks.RemoveAll(x=>x.IsExpired(now))>0;}
             if(changed)SaveSettings();
             int subRemoved=_subtitles.RemoveAll(x=>now-x.Timestamp>15000);
-            bool erasedAny=false;
-            foreach(var alert in _events) if(now-alert.TimestampMs>15000 && alert.RawPcm!=null && alert.RawPcm.Length>0){Erase(alert);erasedAny=true;}
             string curWearIp=_syncBus.ConnectedWearIp;
             bool wearChanged=curWearIp!=_lastSyncedWearIp;
             _lastSyncedWearIp=curWearIp;
@@ -191,11 +217,12 @@ namespace EchoGuardDesktop
             PostJson(new{type="TELEMETRY",isMonitoring=_isMonitoring,bars=_audioBuffer.RecentWaveformPeaks(36),
                 bufSec=_audioBuffer.BufferedSeconds(),rmsDb=_isMonitoring?(float?)_vadGate.CurrentRmsDb:null,sleepPct=_vadGate.SleepRatioPercent,
                 modelMsg=_modelStatus,ready=_ready,dialectReady=_dialectReady,partial=_livePartial,dropped=Interlocked.Read(ref _dropped),
-                serverNow=NowMs(),playingEventId=_playbackId.Length>0?_playingEventId:""});
+                serverNow=NowMs(),serverMonoMs=MonotonicMs(),playingEventId=_playbackId.Length>0?_playingEventId:""});
         }
         void PushFullState(bool showBanner) {
+            long nowMs=NowMs(), elapsed=MonotonicMs();
+            PruneAlertAudio(elapsed, nowMs);
             if(!_uiReady)return;
-            long nowMs=NowMs();
             var taskViews=new List<object>();lock(_tasks)foreach(var task in _tasks)
                 taskViews.Add(new{id=task.Id,keyword=task.Keyword,category=task.Category.ToString(),catLabel=WatchTask.CategoryLabel(task.Category),
                     active=task.IsActive,minutes=task.RemainingMinutes(nowMs),highTh=task.HighThreshold,manualReview=task.ManualReviewOnly});
@@ -203,13 +230,14 @@ namespace EchoGuardDesktop
                 var snap=(alert.EnhancedPcm!=null&&alert.EnhancedPcm.Length>0)?alert.EnhancedPcm:alert.RawPcm;
                 double dur=alert.RawPcm!=null&&alert.RawPcm.Length>0?Math.Round(alert.RawPcm.Length/16000.0,1):0.0;
                 eventViews.Add(new{id=alert.Id,title=alert.Title,transcript=alert.Transcript,
-                    level=alert.Level.ToString(),prov=alert.Provenance,feedback=alert.FeedbackGiven,cached=alert.RawPcm!=null&&alert.RawPcm.Length>0,
+                    level=alert.Level.ToString(),prov=alert.Provenance,feedback=alert.FeedbackGiven,cached=alert.HasAudio,
+                    expiresMonoMs=alert.CreatedMonoMs+AlertEvent.AudioLifetimeMs,
                     timestamp=alert.TimestampMs,processing=alert.ProcessingLabel,suggestedKw=alert.SuggestedNextKeyword??"",
                     durSec=dur,env=ComputeEnvelope(snap,20)});
             }
             var subViews=new List<object>();foreach(var sub in _subtitles)subViews.Add(new{text=sub.Text,prov=sub.Prov,timestamp=sub.Timestamp});
             var candViews=new List<object>();foreach(var candidate in _ocrCandidates)candViews.Add(new{kw=candidate.Keyword,cat=candidate.Category.ToString(),ttl=candidate.SuggestedTtl??60});
-            PostJson(new{type="STATE",serverNow=nowMs,tasks=taskViews,events=eventViews,subtitles=subViews,ocrText=_ocrText,ocrCands=candViews,
+            PostJson(new{type="STATE",serverNow=nowMs,serverMonoMs=elapsed,tasks=taskViews,events=eventViews,subtitles=subViews,ocrText=_ocrText,ocrCands=candViews,
                 logs=_logs.ToArray(),error=_lastError,ocrBusy=_ocrBusy,demoBusy=_demoBusy,lanEnabled=_syncBus.IsEnabled,wearIp=_syncBus.ConnectedWearIp,
                 pairingCode=AuthenticatedSyncCodec.DisplayCode(_pairingCode),lanIp=CrossDeviceSyncBus.FindLocalLanIp(),isPocket=_isPocketMode,
                 hideBanner=_hideBanner,duckStatus=_duckStatus,vad=_vadGate.BaseThresholdDb,farFieldBoost=_farFieldBoostEnabled,noiseReviewEnabled=_noiseReviewEnabled,darkTheme=_darkTheme,

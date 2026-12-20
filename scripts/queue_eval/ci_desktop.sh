@@ -41,6 +41,7 @@ references('org.k2fsa.sherpa.onnx', '2.0.2',
            '6EYS7lwNIogD9NEuZUtMyymUZvkPh2kOoZ9PHr5ASNl9FSY9qeSU3DbQ22S36RMH+uyj+KJ9oD9kcDOKWtMSjw==',
            ['lib/net45/sherpa-onnx.dll'])
 PY
+node desktop/tests/SnapshotLifetime.cjs
 sources=(desktop/src/*.cs)
 mcs -langversion:latest -platform:x64 -target:exe -main:EchoGuardDesktop.CoreRegressionTests \
     -r:System.Core -r:System.Drawing -r:System.Windows.Forms -r:System.Web.Extensions \

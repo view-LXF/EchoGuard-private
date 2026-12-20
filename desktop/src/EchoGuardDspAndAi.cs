@@ -110,6 +110,21 @@ namespace EchoGuardDesktop
         public TaskCategory SuggestedNextCategory = TaskCategory.STATION_GATE;
         public short[] RawPcm;
         public short[] EnhancedPcm;
+        internal const long AudioLifetimeMs = 15000L;
+        internal long CreatedMonoMs;
+        internal bool HasAudio { get { return RawPcm != null && RawPcm.Length != 0; } }
+
+        internal bool AudioFresh(long elapsed)
+        {
+            long age = elapsed - CreatedMonoMs;
+            return HasAudio && age >= 0 && age < AudioLifetimeMs;
+        }
+        internal void EraseAudio()
+        {
+            if (RawPcm != null) Array.Clear(RawPcm, 0, RawPcm.Length);
+            if (EnhancedPcm != null) Array.Clear(EnhancedPcm, 0, EnhancedPcm.Length);
+            RawPcm = EnhancedPcm = new short[0];
+        }
     }
 
     /// <summary>
@@ -1300,7 +1315,7 @@ namespace EchoGuardDesktop
         private static readonly Regex StandaloneQueue = new Regex(@"\b([A-HJ-NP-Z]\d{2,4})\b", RegexOptions.Compiled);
 
         private static readonly Regex TicketColumns = new Regex(@"(?m)^[ \t]*(取餐号|取茶号|办理号|排号|取件码|窗口|柜台)[ \t]+(取餐号|取茶号|办理号|排号|取件码|窗口|柜台)[ \t]*\n[ \t]*([A-Za-z]?[0-9]{1,5})[ \t]+([A-Za-z]?[0-9]{1,5})[ \t]*$");
-        private static readonly Regex ServiceCounter = new Regex(@"(?:窗口|柜台)(?:号码?)?[ \t]*(?:[:#][ \t]*(?:\n[ \t]*)?)?([A-Za-z]{1,2}[- ]?[0-9]{1,5})(?![A-Za-z0-9])|(?<![A-Za-z0-9])([A-Za-z]{1,2}[- ]?[0-9]{1,5})[ \t]*号[ \t]*(?:取餐|取件|服务)?(?:窗口|柜台)");
+        private static readonly Regex ServiceCounter = new Regex(@"(?:窗口|柜台)(?:号码?)?[ \t]*(?:[:#][ \t]*(?:\n[ \t]*)?)?((?:[A-Za-z]{1,2}[- ]?)?[0-9]{1,5})(?![A-Za-z0-9])|(?<![A-Za-z0-9])((?:[A-Za-z]{1,2}[- ]?)?[0-9]{1,5})[ \t]*号[ \t]*(?:取餐|取件|服务)?(?:窗口|柜台)");
 
         public static List<Candidate> Parse(string rawText)
         {

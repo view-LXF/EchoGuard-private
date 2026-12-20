@@ -219,18 +219,21 @@ namespace EchoGuardDesktop
             changeSuggestion=BroadcastChangeDetector.Detect(match.MatchedSnippet,match.Task,taskSnapshot,NowMs());
             var alert=new AlertEvent{Id=Guid.NewGuid().ToString("N"),Title=match.Task.Keyword+" · "+(processing.Length>0?"声音复核，请核对":match.Level==MatchLevel.HIGH_CONFIDENCE?"目标词命中":"请核对近似声音"),
                 MatchedTaskId=match.Task.Id,Keyword=match.Task.Keyword,Transcript=match.MatchedSnippet,Confidence=match.Confidence,
-                Level=match.Level,Provenance=provenance,ProcessingLabel=processing,TimestampMs=NowMs(),RawPcm=raw,EnhancedPcm=enhanced,SnrGainDb=noiseChange,
+                Level=match.Level,Provenance=provenance,ProcessingLabel=processing,TimestampMs=NowMs(),CreatedMonoMs=MonotonicMs(),RawPcm=raw,EnhancedPcm=enhanced,SnrGainDb=noiseChange,
                 SuggestedNextKeyword=changeSuggestion!=null?changeSuggestion.Keyword:"",
                 SuggestedNextCategory=changeSuggestion!=null?changeSuggestion.Category:TaskCategory.STATION_GATE};
             _events.Insert(0,alert);
-            for(int index=5;index<_events.Count;index++)Erase(_events[index]);
+            for(int index=5;index<_events.Count;index++) {
+                if(_events[index].Id==_playingEventId)StopAudio();
+                Erase(_events[index]);
+            }
             while(_events.Count>12){Erase(_events[_events.Count-1]);_events.RemoveAt(_events.Count-1);}
             _hideBanner=false;
             ThreadPool.QueueUserWorkItem(delegate { try { _syncBus.BroadcastAlert(alert); } catch {} });
             PushFullState(true);
             if(match.Level==MatchLevel.HIGH_CONFIDENCE && enhanced.Length>0){
                 var loud=ApplyPlaybackAgc(enhanced);
-                try { _playingEventId=alert.Id; PlayPcm(loud,true,0f); }
+                try { PlayPcm(loud,true,0f,alert); }
                 finally { Array.Clear(loud,0,loud.Length); }
             }
         }
@@ -259,9 +262,7 @@ namespace EchoGuardDesktop
             return outPcm;
         }
         static void Erase(AlertEvent alert) {
-            if(alert.RawPcm!=null)Array.Clear(alert.RawPcm,0,alert.RawPcm.Length);
-            if(alert.EnhancedPcm!=null)Array.Clear(alert.EnhancedPcm,0,alert.EnhancedPcm.Length);
-            alert.RawPcm=new short[0];alert.EnhancedPcm=new short[0];
+            if(alert.HasAudio || (alert.EnhancedPcm!=null && alert.EnhancedPcm.Length>0)) alert.EraseAudio();
         }
         void ReplayLast5Seconds() {
             var clip=_audioBuffer.ReadLastMillis(5000); if(clip.Length==0){ShowError("还没有可重听的声音，请先开启监听");return;}
@@ -282,9 +283,10 @@ namespace EchoGuardDesktop
         }
         void ReplayEvent(string id,bool enhanced) {
             var alert=_events.Find(x=>x.Id==id);
-            if(alert==null || NowMs()-alert.TimestampMs>15000 || alert.RawPcm==null || alert.RawPcm.Length==0){ShowError("这条提醒的音频已过期");return;}
+            PruneAlertAudio(MonotonicMs(), NowMs());
+            if(alert==null || !alert.AudioFresh(MonotonicMs())){ShowError("这条提醒的音频已过期");return;}
             var copy = enhanced ? ApplyPlaybackAgc(alert.EnhancedPcm) : (short[])alert.RawPcm.Clone();
-            try { _playingEventId=alert.Id; PlayPcm(copy,true,0); }
+            try { PlayPcm(copy,true,0,alert); }
             finally { Array.Clear(copy,0,copy.Length); }
         }
         void ClearAudio() {
@@ -295,13 +297,20 @@ namespace EchoGuardDesktop
             _tracker.Reset(); _subtitles.Clear(); _livePartial="";
             foreach(var alert in _events)Erase(alert); _events.Clear(); StopAudio(); PushFullState(false);
         }
-        void PlayPcm(short[] pcm,bool duck,float pan) {
+        void PlayPcm(short[] pcm,bool duck,float pan,AlertEvent clip=null) {
             if(!_uiReady || pcm.Length==0)return;
-            StopAudio(); _playbackId=Guid.NewGuid().ToString("N");
+            if(clip!=null && !clip.AudioFresh(MonotonicMs()))return;
+            StopAudio();
+            _playingEventId=clip==null?"":clip.Id;
+            _playbackId=Guid.NewGuid().ToString("N");
             int count=duck?_ducker.Duck(.2f):0;
             _duckStatus=_ducker.Error!=null?"其他应用音量控制不可用："+_ducker.Error:count>0?"已降低 "+count+" 个应用的音量":"当前没有其他应用正在播放声音";
             _audioTimeout.Interval=(int)Math.Min(20000L,(long)pcm.Length*1000L/16000L+2500L);_audioTimeout.Start();
-            PostJson(new{type="PLAY_AUDIO",id=_playbackId,wavB64=Convert.ToBase64String(EncodeWav(pcm)),duck=duck,pan=pan});
+            string payload=Convert.ToBase64String(EncodeWav(pcm));
+            long now=MonotonicMs();
+            if(clip!=null && !clip.AudioFresh(now)){StopAudio();PruneAlertAudio(now,NowMs());return;}
+            PostJson(new{type="PLAY_AUDIO",id=_playbackId,wavB64=payload,duck=duck,pan=pan,serverMonoMs=now,
+                expiresMonoMs=clip==null?(long?)null:clip.CreatedMonoMs+AlertEvent.AudioLifetimeMs});
             PushFullState(false);
         }
         void FinishAudio(string error) { _audioTimeout.Stop(); _ducker.Restore(); _playbackId=""; _playingEventId=""; if(error.Length>0)ShowError("播放失败："+error); }
