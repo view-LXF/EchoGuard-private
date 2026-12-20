@@ -68,7 +68,10 @@ namespace EchoGuardDesktop
                 var tracker = new SpeechEventTracker();
                 Check(tracker.ClaimSupplementary(Target.Id,16000), "first");
                 tracker.Offer(Match("请A38号顾客"),20000);
-                tracker.ReconcilePrimaryText("A38",true);
+                const string revised = "请38号顾客";
+                Check(QueueNumberMatcher.MatchNumber(revised,Target).Level == MatchLevel.FUZZY_SUSPECT,
+                    "final must actually downgrade");
+                tracker.ReconcilePrimaryText(revised,true);
                 Check(tracker.Advance(24000,false,true).Count == 0,"second review");
                 Check(tracker.ClaimSupplementary(Target.Id,112000), "cooldown moved");
                 tracker.Offer(Match("请A38号顾客"),116000);

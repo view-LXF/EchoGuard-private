@@ -17,7 +17,9 @@ class SpeechEventTrackerTest {
     @Test fun aDowngradedFinalCannotRepeatASupplementaryReview() {
         assertTrue(tracker.claimSupplementary(original, 16_000))
         offer(original, 20_000)
-        tracker.reconcilePrimaryText("A38", true)
+        val revised = "请38号顾客"
+        assertEquals(MatchLevel.FUZZY_SUSPECT, QueueNumberMatcher.match(revised, original)?.level)
+        tracker.reconcilePrimaryText(revised, true)
         assertTrue(tracker.advance(24_000, false, true).isEmpty())
         assertTrue(tracker.claimSupplementary(original, 112_000))
         offer(original, 116_000)
