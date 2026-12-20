@@ -47,6 +47,12 @@ class CircularAudioBuffer(
     }
 
     @Synchronized
+    internal fun readSpeechRange(start: Long, end: Long, generation: Long): ShortArray {
+        if (generation != inputGeneration) return ShortArray(0)
+        return readRange(maxOf(start, recallStart), end)
+    }
+
+    @Synchronized
     internal fun readCallWindow(durationMs: Long): ShortArray {
         if (durationMs <= 0L) return ShortArray(0)
         val start = maxOf(recallStart, totalWrittenSamples - durationMs * sampleRateHz / 1000L)

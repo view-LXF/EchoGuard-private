@@ -272,7 +272,11 @@ class EchoGuardRepository(context: Context) {
 
     private var utterancePrimaryText = ""
     private var utteranceHasVoice = false
-    data class CapturedFrame(val samples: ShortArray, val endSample: Long, val session: Long)
+    data class CapturedFrame(val samples: ShortArray, val endSample: Long, val session: Long,
+        val generation: Long = 0L)
+    private var lastSpeechGeneration = -1L
+    private fun CapturedFrame.isCurrentSpeech() =
+        session == captureSession && generation == audioBuffer.inputGeneration
 
     private val environmentRequests = Channel<Unit>(Channel.CONFLATED)
     @Volatile private var waveformVisible = false
@@ -582,7 +586,7 @@ class EchoGuardRepository(context: Context) {
             samples.fill(0)
             return null
         }
-        return CapturedFrame(samples, end, captureSession)
+        return CapturedFrame(samples, end, captureSession, expectedGeneration)
     }
     internal fun inputGeneration(): Long = audioBuffer.inputGeneration
     fun captureSessionToken(): Long = monitorSession
@@ -608,9 +612,13 @@ class EchoGuardRepository(context: Context) {
             // sample offset as the last frame of the previous session.
             if (boundary == AudioFrameTimeline.Boundary.START) vadGate.reset()
             highPassFilter.reset()
-            speechEngine.resetSession()
-            speechTracker.reset()
             farFieldBooster.reset()
+        }
+        if (boundary != AudioFrameTimeline.Boundary.CONTIGUOUS || lastSpeechGeneration != frame.generation) {
+            lastSpeechGeneration = frame.generation
+            speechEngine.resetSession()
+            if (boundary == AudioFrameTimeline.Boundary.CONTIGUOUS) speechTracker.resetUtterance()
+            else speechTracker.reset()
             wasAiAwake = false
             utteranceStartSample = 0
 
@@ -664,8 +672,13 @@ class EchoGuardRepository(context: Context) {
             }
         }
 
-        val tasks = _uiState.value.tasks.filter { task -> task.isActive && !task.isExpired(nowMs) &&
-            scenario.allows(task.category)
+        // Hazard sensing uses the whole monitoring session. Speech also belongs
+        // to the task generation at the start of the recorder read.
+        val tasks = synchronized(this) {
+            if (!frame.isCurrentSpeech()) return
+            _uiState.value.tasks.filter { task ->
+                task.isActive && !task.isExpired(nowMs) && scenario.allows(task.category)
+            }
         }
         speechTracker.reconcileTasks(tasks)
         var isFinal = false
@@ -678,7 +691,7 @@ class EchoGuardRepository(context: Context) {
                 utteranceHasVoice = false
             }
             if (decision.isEnergetic) utteranceHasVoice = true
-            val head = if (wasAiAwake) working else audioBuffer.readRange(frame.endSample - 4800, frame.endSample)
+            val head = if (wasAiAwake) working else audioBuffer.readSpeechRange(frame.endSample - 4800, frame.endSample, frame.generation)
             val input = if (!wasAiAwake && scenario.enableFarFieldBoost)
                 FarFieldAudioBooster.boostWindow(head, preGain) else head
             val result = try { speechEngine.processAudioFrame(input, input.size, tasks) }
@@ -686,7 +699,7 @@ class EchoGuardRepository(context: Context) {
                 if (head !== working) head.fill(0)
                 if (input !== head) input.fill(0)
             }
-            if (result != null && frame.session == captureSession) {
+            if (result != null && frame.isCurrentSpeech()) {
                 if (result.primaryText.isNotBlank() || result.isFinal) utterancePrimaryText = result.primaryText
                 speechTracker.reconcilePrimaryText(result.primaryText, result.isFinal)
                 result.matchEvaluations.forEach { speechTracker.offer(it, frame.endSample) }
@@ -696,15 +709,15 @@ class EchoGuardRepository(context: Context) {
                         it === m.task && it.isActive && !it.isExpired() && !it.manualReviewOnly &&
                             _uiState.value.scenarioControl.allows(it.category)
                     } }
-                if (instantWakes.isNotEmpty() && frame.session == captureSession) {
+                if (instantWakes.isNotEmpty() && frame.isCurrentSpeech()) {
                     val primaryWake = instantWakes.first()
                     _uiState.update {
-                        if (frame.session != captureSession || !it.isMonitoring || !it.monitoringMode.showLiveText) it
+                        if (!frame.isCurrentSpeech() || !it.isMonitoring || !it.monitoringMode.showLiveText) it
                         else it.copy(livePartialSubtitle = "⚡ 秒级唤醒【${primaryWake.task.keyword}】· 正在截取整句原声") }
                     scope.launch {
                         duckingPlayer.playInstantWakeCue {
                             val current = _uiState.value
-                            !speechAlerts.finishing && frame.session == captureSession &&
+                            !speechAlerts.finishing && frame.isCurrentSpeech() &&
                                 current.isMonitoring && current.monitoringMode.playTaskAudio &&
                                 current.tasks.any { it === primaryWake.task && it.isActive && !it.isExpired() &&
                                     !it.manualReviewOnly && current.scenarioControl.allows(it.category) }
@@ -728,7 +741,7 @@ class EchoGuardRepository(context: Context) {
                 speechEngine.resetSession()
                 null
             }
-            if (frame.session != captureSession) return
+            if (!frame.isCurrentSpeech()) return
             utterancePrimaryText = flushed?.primaryText.orEmpty()
             speechTracker.reconcilePrimaryText(utterancePrimaryText, true)
             if (flushed != null) {
@@ -739,14 +752,15 @@ class EchoGuardRepository(context: Context) {
             isFinal = true
             _uiState.update { it.copy(livePartialSubtitle = "") }
         }
-        if (frame.session != captureSession) return
+        if (!frame.isCurrentSpeech()) return
         wasAiAwake = decision.shouldWakeAiEngine
         val completed = speechTracker.advance(frame.endSample, decision.isEnergetic, isFinal)
-        if (frame.session != captureSession) return
+        if (!frame.isCurrentSpeech()) return
         completed.forEach { event ->
-            val clip = audioBuffer.readRange(event.startSample, event.endSample)
+            val clip = audioBuffer.readSpeechRange(event.startSample, event.endSample, frame.generation)
             dispatchSpeechMatchEvent(event.match.task, event.match.matchedSnippet, event.match.confidence,
-                event.match.level, DataProvenance.REAL_DEVICE_SENSOR, clip, expectedCaptureSession = frame.session)
+                event.match.level, DataProvenance.REAL_DEVICE_SENSOR, clip, expectedCaptureSession = frame.session,
+                expectedInputGeneration = frame.generation)
         }
         if (isFinal) {
             val notified = speechTracker.takeUtteranceNotificationTaskIds()
@@ -765,10 +779,10 @@ class EchoGuardRepository(context: Context) {
     private fun scheduleSupplementaryReview(frame: CapturedFrame, start: Long, primary: String,
         tasks: List<WatchTask>, notifiedTaskIds: Set<String>) {
         val state = _uiState.value
-        if (!state.isMonitoring || frame.session != captureSession) return
+        if (!state.isMonitoring || !frame.isCurrentSpeech()) return
         val control = state.scenarioControl
         val currentTasks = tasks.filter { task ->
-            state.tasks.any { it == task && it.isActive && !it.isExpired() } &&
+            state.tasks.any { it === task && it.isActive && !it.isExpired() } &&
                 control.allows(task.category)
         }
         val wallNow = System.currentTimeMillis()
@@ -782,7 +796,7 @@ class EchoGuardRepository(context: Context) {
             ReviewTiming.canStartNoise(lastNoiseReviewAt, now) && !(control.strictQueue &&
                 QueueDelivery.skipNoise(primary, numeric, wallNow, control.useLetterReview))
         if ((!doDialect && !doNoise) || !scope.isActive) return
-        val raw = audioBuffer.readRange(maxOf(start, frame.endSample - 120_000), frame.endSample)
+        val raw = audioBuffer.readSpeechRange(maxOf(start, frame.endSample - 120_000), frame.endSample, frame.generation)
         if (raw.size < 8_000) { raw.fill(0); return }
         val request = SupplementaryRequest(raw, primary, currentTasks, notifiedTaskIds.toSet(), frame.session,
             frame.endSample, noiseReviewGeneration.get(), now, doDialect, doNoise)
@@ -884,6 +898,7 @@ class EchoGuardRepository(context: Context) {
         rawClipOverride: ShortArray? = null,
         processingLabel: String = "",
         expectedCaptureSession: Long? = null,
+        expectedInputGeneration: Long? = null,
         expectedDemoGeneration: Long? = null,
         expectedReviewGeneration: Long? = null,
         expectedReviewEndSample: Long? = null,
@@ -899,6 +914,7 @@ class EchoGuardRepository(context: Context) {
 
         synchronized(this) {
         if ((expectedCaptureSession != null && expectedCaptureSession != captureSession) ||
+            (expectedInputGeneration != null && expectedInputGeneration != audioBuffer.inputGeneration) ||
             (expectedDemoGeneration != null && expectedDemoGeneration != demoGeneration.get()) ||
             (expectedReviewGeneration != null && expectedReviewGeneration != noiseReviewGeneration.get()) ||
             (reviewQueuedAt != null && !ReviewTiming.fresh(reviewQueuedAt, android.os.SystemClock.elapsedRealtime())) ||
@@ -1046,7 +1062,11 @@ class EchoGuardRepository(context: Context) {
         if (targets != recallTargets) {
             recallTargets = targets
             audioBuffer.startRecallWindow()
-            _uiState.update { it.copy(probeEpoch = it.probeEpoch + 1) }
+            noiseReviewGeneration.incrementAndGet()
+            lastNoiseReviewAt = 0
+            reviewQueue.clearWaiting()
+            _uiState.update { it.copy(probeEpoch = it.probeEpoch + 1, livePartialSubtitle = "",
+                isNoiseReviewRunning = false) }
         }
         val stale = (state.recentEvents + listOfNotNull(state.activeCapsuleEvent))
             .filterNot { it.hasLiveSource(state.tasks, now) }.mapTo(mutableSetOf()) { it.id }
@@ -1612,7 +1632,7 @@ class EchoGuardRepository(context: Context) {
             // Freeze the exact window the user requested before dispatching the decoders.
             val snapshot = synchronized(this) {
                 check(_uiState.value.areModelsReady && current()) { "请等待模型就绪，现场对照需先开始监听" }
-                if (live) audioBuffer.readLastMillis(5_000) else null
+                if (live) audioBuffer.readCallWindow(5_000) else null
             }
             try {
                 return withContext(Dispatchers.Default) {

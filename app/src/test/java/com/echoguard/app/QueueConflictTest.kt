@@ -33,6 +33,21 @@ class QueueConflictTest {
         }
     }
 
+    @Test fun startingANewUtteranceDoesNotForgetOtherTicketsCooldown() {
+        val other = task("B42")
+        val tracker = SpeechEventTracker(strictQueue = { true })
+        val call = QueueNumberMatcher.match("请B42号顾客取餐", other)!!
+        tracker.offer(call, 16000)
+        assertEquals(1, tracker.advance(16000, false, true).size)
+        tracker.resetUtterance()
+        tracker.reconcileTasks(listOf(other, task("A38")))
+        tracker.offer(call, 24000)
+        assertTrue(tracker.advance(24000, false, true).isEmpty())
+        tracker.reset()
+        tracker.offer(call, 25000)
+        assertEquals(1, tracker.advance(25000, false, true).size)
+    }
+
     @Test fun spokenCorrectionsPunctuationAndChains() {
         for ((text, expected) in listOf(
             "请A38号顾客，更正为比三十八号顾客" to "B38",

@@ -786,6 +786,18 @@ class PhoneExperimentInstrumentation : Instrumentation() {
             check(ready()) { "Failed $note" }
         }
         fun posted(id: String) = nm.activeNotifications.firstOrNull { it.tag == "alert/$id" }
+        // A canceled notification can disappear before its old PendingIntent is delivered.
+        fun assertRejected(action: android.app.PendingIntent) {
+            val beforeAction = repo.uiState.value
+            val finished = java.util.concurrent.CountDownLatch(1)
+            action.send(targetContext, 0, null, { _, _, _, _, _ -> finished.countDown() },
+                android.os.Handler(android.os.Looper.getMainLooper()))
+            check(finished.await(8, java.util.concurrent.TimeUnit.SECONDS)) { "No broadcast completion" }
+            val afterAction = repo.uiState.value
+            check(afterAction.tasks.size == beforeAction.tasks.size &&
+                afterAction.tasks.indices.all { afterAction.tasks[it] === beforeAction.tasks[it] })
+            check(afterAction.calibrationHistory == beforeAction.calibrationHistory)
+        }
         val kind = TaskCategory.QUEUE_NUMBER
         fun call(): String {
             val ids = repo.uiState.value.recentEvents.map { it.id }
@@ -827,7 +839,7 @@ class PhoneExperimentInstrumentation : Instrumentation() {
             val next = call()
             val finish = action(next, "结束此项")
             check(stale != finish)
-            stale.send()
+            assertRejected(stale)
             waitFor("stale alert dismissed") { posted(original) == null }
             check(repo.uiState.value.tasks.map { it.keyword }.toSet() == setOf("A39", "A38"))
             check(posted(next) != null)
@@ -839,8 +851,7 @@ class PhoneExperimentInstrumentation : Instrumentation() {
             val wrong = action(last, "标记误报")
             wrong.send()
             waitFor("feedback") { repo.uiState.value.calibrationHistory.size == 1 }
-            wrong.send()
-            waitFor("duplicate rejected") { repo.uiState.value.lastError?.contains("已处理") == true }
+            assertRejected(wrong)
             val result = repo.uiState.value
             check(result.calibrationHistory.single().id == last)
             check(result.tasks.single { it.keyword == "A38" }.manualReviewOnly)

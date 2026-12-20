@@ -19,6 +19,8 @@ class CircularAudioBufferTest {
         val next = ring.inputGeneration
         ring.writeCaptured(shortArrayOf(5, 6), next)
         assertArrayEquals(shortArrayOf(5, 6), ring.readCallWindow(7000))
+        assertArrayEquals(ShortArray(0), ring.readSpeechRange(0, 5, old))
+        assertArrayEquals(shortArrayOf(5, 6), ring.readSpeechRange(-4800, 5, next))
         assertArrayEquals(shortArrayOf(1, 2, 3, 5, 6), ring.readLastMillis(7000))
         ring.clear()
         assertEquals(null, ring.writeCaptured(shortArrayOf(7), next))

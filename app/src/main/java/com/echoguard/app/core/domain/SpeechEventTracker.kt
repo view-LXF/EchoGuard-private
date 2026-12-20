@@ -232,8 +232,13 @@ class SpeechEventTracker(
 
     @Synchronized
     fun reset() {
-        pending.clear()
         completed.clear()
+        resetUtterance()
+    }
+
+    @Synchronized
+    internal fun resetUtterance() {
+        pending.clear()
         lastVoiceEnd = 0
         utteranceStartSample = -1L
         utteranceNotifiedTasks.clear()

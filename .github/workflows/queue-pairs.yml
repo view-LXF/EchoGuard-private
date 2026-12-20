@@ -36,6 +36,23 @@ jobs:
         if: ${{ !cancelled() }}
         run: bash scripts/queue_eval/ci_jvm.sh
 
+  desktop:
+    if: contains(github.event.head_commit.message, '[desktop-ci]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out desktop sources
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Compile with pinned managed references and run the core suite
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y --no-install-recommends mono-mcs mono-runtime \
+            libmono-system-web-extensions4.0-cil libmono-system-windows-forms4.0-cil \
+            libmono-system-io-compression-filesystem4.0-cil
+          bash scripts/queue_eval/ci_desktop.sh
+
   android:
     if: contains(github.event.head_commit.message, '[android-ci]')
     runs-on: ubuntu-24.04
@@ -58,6 +75,7 @@ jobs:
       - name: Compile the phone app and run host tests without speech models
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
+          bash gradlew --no-daemon --max-workers=2 :app:compileDebugKotlin
           bash gradlew --no-daemon --max-workers=2 -PnationalInstall=true :app:testDebugUnitTest :wear:test
       - name: Count each module and variant without uploading test artifacts
         if: ${{ !cancelled() }}
