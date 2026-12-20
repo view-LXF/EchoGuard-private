@@ -26,7 +26,7 @@ object HotwordSemanticParser {
 
     // Only realign two exact headings over two complete values. Keep the original OCR text for review.
     private val ticketColumns = Regex("""(?m)^[ \t]*(取餐号|取茶号|办理号|排号|取件码|窗口|柜台)[ \t]+(取餐号|取茶号|办理号|排号|取件码|窗口|柜台)[ \t]*\n[ \t]*([A-Za-z]?[0-9]{1,5})[ \t]+([A-Za-z]?[0-9]{1,5})[ \t]*$""")
-    private val serviceCounter = Regex("""(?:窗口|柜台)(?:号码?)?[ \t]*(?:[:#][ \t]*(?:\n[ \t]*)?)?([A-Za-z]{1,2}[- ]?[0-9]{1,5})(?![A-Za-z0-9])|(?<![A-Za-z0-9])([A-Za-z]{1,2}[- ]?[0-9]{1,5})[ \t]*号[ \t]*(?:取餐|取件|服务)?(?:窗口|柜台)""")
+    private val serviceCounter = Regex("""(?:窗口|柜台)(?:号码?)?[ \t]*(?:[:#][ \t]*(?:\n[ \t]*)?)?([A-Za-z]{1,2}[- ]?[0-9]{1,5})(?![A-Za-z0-9])|(?<![A-Za-z0-9])([A-Za-z]{1,2}[- ]?[0-9]{1,5})[ \t]*号[ \t]*(?:取餐|取件|服务)?(?:窗口|柜台)(?!(?:号码?)?[ \t]*[:#A-Za-z0-9])""")
 
     // Only fold full-width digits and Roman letters. Do not change names or other scripts.
     fun halfWidthCode(text: String): String = buildString(text.length) {
@@ -65,7 +65,7 @@ object HotwordSemanticParser {
         if (ocrText.isBlank()) return emptyList()
 
         val normalized = halfWidthCode(ocrText)
-            .replace('：', ':')
+            .replace('：', ':').replace('\u3000', ' ').replace('\u00a0', ' ')
             .replace("\r\n", "\n")
             .trim()
             .replace(ticketColumns) { match ->

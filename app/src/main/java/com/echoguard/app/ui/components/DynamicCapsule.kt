@@ -32,7 +32,7 @@ fun DynamicCapsuleBanner(
     onReplayEnhanced: (String) -> Unit,
     onOpen: () -> Unit,
     onApplySuggestedChange: (String) -> Unit,
-    onDismiss: () -> Unit,
+    onDismiss: (String) -> Unit,
     activePlaybackTag: String?
 ) {
     if (event == null) return
@@ -59,7 +59,7 @@ fun DynamicCapsuleBanner(
                 Icon(if (playing) Icons.Rounded.Stop else Icons.Rounded.Replay,
                     if (playing) "停止回放" else "重听增强版", tint = c.accent)
             }
-            IconButton(onClick = onDismiss) {
+            IconButton(onClick = { onDismiss(event.id) }) {
                 Icon(Icons.Rounded.Close, "收起提醒", tint = c.textSecondary)
             }
         }

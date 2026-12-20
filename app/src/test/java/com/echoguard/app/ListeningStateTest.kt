@@ -6,7 +6,13 @@ import com.echoguard.app.core.domain.TaskCategory
 import com.echoguard.app.core.domain.WatchTask
 import com.echoguard.app.state.EchoGuardRepository.ScenarioControlState
 import com.echoguard.app.state.EchoGuardRepository.UiState
+import com.echoguard.app.service.shouldCloseOverlay
+import com.echoguard.app.state.currentCapsule
+import com.echoguard.app.state.dismissCapsuleIfCurrent
+import com.echoguard.app.state.activeSpeechTargets
+import com.echoguard.app.state.addOrRenewTask
 import com.echoguard.app.state.needsMaintenance
+import com.echoguard.app.state.selectedForRemoval
 import com.echoguard.app.state.restoredTasks
 import com.echoguard.app.core.domain.HotwordSemanticParser.quickCategory
 import com.echoguard.app.ui.screens.formatDeadline
@@ -21,8 +27,81 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ListeningStateTest {
+    @Test fun closingAnOldCapsuleNeverClosesTheLatestOne() {
+        val event = AlertEvent("B", "B39", null, "B39", "", .98f, MatchLevel.HIGH_CONFIDENCE, timestampMs = 90_000L)
+        val state = UiState(activeCapsuleEvent = event, capsuleStartedElapsedMs = 1000L)
+        assertEquals(state, state.dismissCapsuleIfCurrent("A"))
+        assertEquals(null, state.dismissCapsuleIfCurrent("B").activeCapsuleEvent)
+        assertEquals(event, state.currentCapsule(12_999L))
+        assertEquals(null, state.currentCapsule(13_000L))
+        assertEquals(null, state.currentCapsule(999L))
+    }
+
+    @Test fun cancellingAQueuedOverlayAlsoRemovesItsSupersededPredecessor() {
+        assertEquals(true, shouldCloseOverlay("A", null, "B"))
+        assertEquals(false, shouldCloseOverlay("B", "B", "A"))
+        assertEquals(true, shouldCloseOverlay("B", "B", "B"))
+        assertEquals(true, shouldCloseOverlay("B", null, null))
+    }
+
     private val number = WatchTask("n", "A38", TaskCategory.QUEUE_NUMBER, expiresAtMs = 2000)
+    @Test fun undoOnlyUsesTasksActuallyRemovedByThisClick() {
+        val other = number.copy(id = "last", keyword = "B24", expiresAtMs = null)
+        val requested = listOf(number, other)
+        assertEquals(listOf(other), selectedForRemoval(listOf(other), requested, 0L))
+        assertEquals(listOf(other), selectedForRemoval(listOf(number.copy(), other), requested, 0L))
+        assertEquals(listOf(other), selectedForRemoval(listOf(number, other), requested, 2000L))
+        assertEquals(emptyList<WatchTask>(), selectedForRemoval(listOf(number.copy(keyword = "C25")), requested, 0L))
+    }
+
     private val name = WatchTask("p", "小明", TaskCategory.PERSONAL_NAME, expiresAtMs = null)
+
+    @Test fun captureIdentitiesFollowNamesStationsCustomWordsAndEnabledCategories() {
+        val station = number.copy(id = "s", category = TaskCategory.STATION_GATE, keyword = "G7012")
+        val custom = name.copy(id = "c", category = TaskCategory.CUSTOM, keyword = "下车")
+        val all = listOf(number, name, station, custom)
+        val base = UiState(tasks = all)
+        fun targets(state: UiState) = state.activeSpeechTargets(1000L)
+        assertEquals(4, targets(base).size)
+        assertEquals(targets(base), targets(base.copy(tasks = all.reversed())))
+        assertEquals(targets(base), targets(base.copy(tasks = all.map { it.copy(expiresAtMs = 3000L) })))
+        assertEquals(targets(base), targets(base.copy(scenarioControl = ScenarioControlState(vadSensitivityDb = -40f))))
+        assertEquals(setOf("n", "s", "c"), targets(base.copy(
+            scenarioControl = ScenarioControlState(enablePersonalName = false))).map { it.id }.toSet())
+        assertEquals(setOf("p", "c"), targets(base.copy(
+            scenarioControl = ScenarioControlState(enableQueueAndStation = false))).map { it.id }.toSet())
+        assertEquals(setOf("p", "c"), base.activeSpeechTargets(2000L).map { it.id }.toSet())
+        for (source in all) {
+            for (newer in listOf(source.copy(keyword = "李四"), source.copy(id = "new"),
+                source.copy(isActive = false), source.copy(manualReviewOnly = true))) {
+                val edited = all.map { if (it == source) newer else it }
+                org.junit.Assert.assertNotEquals(targets(base), targets(base.copy(tasks = edited)))
+            }
+        }
+    }
+
+    @Test fun ticketFormattingCannotCreateDuplicateAlarmsOrDuplicateUndo() {
+        val existing = number.copy(manualReviewOnly = true)
+        for (spelling in listOf("A-38", "a 38号", "A38")) {
+            val added = number.copy(id = "new", keyword = spelling, expiresAtMs = 4000L)
+            val result = addOrRenewTask(listOf(existing), added, 1L).single()
+            assertEquals(existing.copy(expiresAtMs = 4000L), result)
+            assertEquals(listOf(existing), restoredTasks(listOf(existing), listOf(added), 1L))
+        }
+        for (other in listOf("A038", "B38", "38", "A38B", "AB38")) {
+            val added = number.copy(id = "new", keyword = other)
+            assertEquals(2, addOrRenewTask(listOf(existing), added, 1L).size)
+        }
+    }
+
+    @Test fun addingAtExpiryStartsWithANewIdentityAndNoPriorCalibration() {
+        val old = number.copy(manualReviewOnly = true, isActive = false)
+        val replacement = number.copy(id = "new", keyword = "a38", expiresAtMs = 5000L)
+        val both = listOf(name, old)
+        val renewal = addOrRenewTask(both, replacement, 1999L)
+        assertEquals(listOf(name, old.copy(isActive = true, expiresAtMs = 5000L)), renewal)
+        assertEquals(listOf(replacement, name), addOrRenewTask(both, replacement, 2000L))
+    }
 
     @Test fun hidesPausedAndExpiredTargets() {
         val targets = listeningTargets(listOf(number, name.copy(isActive = false)),

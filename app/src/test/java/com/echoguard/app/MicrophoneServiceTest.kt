@@ -4,6 +4,7 @@ import com.echoguard.app.core.domain.MonitoringMode
 import com.echoguard.app.core.domain.TaskCategory
 import com.echoguard.app.core.domain.WatchTask
 import com.echoguard.app.service.checkedEmptyReads
+import com.echoguard.app.service.checkedRouteRead
 import com.echoguard.app.service.matchesStopAction
 import com.echoguard.app.service.monitoringSummary
 import com.echoguard.app.state.EchoGuardRepository
@@ -44,6 +45,14 @@ class MicrophoneServiceTest {
     @Test fun continuousNotificationDropsInactiveBlockedAndExpiredKeywords() {
         assertEquals("关注：A38 · 15秒内存循环", state.monitoringSummary(1000))
         assertEquals("15秒内存循环已就绪", state.monitoringSummary(2000))
+    }
+
+    @Test fun aRouteChangeDiscardsTheOldReadBeforeCheckingSamplesOrErrors() {
+        for (old in listOf(true, false)) {
+            for (result in listOf(-6, 0, 800)) assertEquals(null, checkedRouteRead(result, 20, old, !old))
+            assertEquals(0, checkedRouteRead(800, 20, !old, !old))
+            assertThrows(IllegalStateException::class.java) { checkedRouteRead(-6, 0, old, old) }
+        }
     }
 
     @Test fun aSuccessfulReadResetsTheEmptyReadBudget() {

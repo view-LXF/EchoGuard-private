@@ -38,6 +38,9 @@ object QueueNumberMatcher {
         """^(?:号|好|个)?\s*(?:窗口|柜台|柜才|诊室|科室|餐台|餐才|收银台|吧台|桌|楼|层|通道|出口|入口|$COUNTER_ACTION\s*(?:窗口|窗$|柜|口))"""
     )
     private val destinationBefore = Regex("(?:(?<!轮)到|去|至|前往)$")
+    // Restrict 叫到 to an affirmative clause. “尚未叫到” must not wake a listener.
+    private val announced = Regex("""(?:^|[，,。！？!?；;：:])(?:现在)?叫到[，,、：:]*$""")
+    private val serviceDesk = Regex("""^(?:顾客|旅客|乘客|患者)服务$""")
     private val counterAction = Regex("""^(?:号|好)?\s*$COUNTER_ACTION""")
     // A short service label can be misheard. A customer or a direction after the
     // number instead describes someone being sent to a window.
@@ -82,6 +85,7 @@ object QueueNumberMatcher {
         // A single unknown syllable after the homophone 好 is too weak to infer a place.
         if (tail.startsWith("好") && label.length == 1) return false
         // Repeated markers have their own delivery veto; do not bypass that comparison.
+        if (directed && serviceDesk.matches(label)) return true
         if (repeatedMarker.containsMatchIn(tail) || customerRole.containsMatchIn(label)) return false
         // In “请到 A38 号 ... 窗口” the direction precedes the number. In a
         // customer call like “请 A38 号去窗口” it follows it.
@@ -116,24 +120,30 @@ object QueueNumberMatcher {
     private val separatedLetter = Regex("""[A-Za-zＡ-Ｚａ-ｚ][\s·•・.‐–—-]*$""")
     // Only the immediately preceding customer is withdrawn. A change of window,
     // a second independent call or an incomplete correction cannot cancel it.
-    private const val CHANGE = """(?:更正为|改为|应为)[，,、：:]*请?"""
+    private const val CHANGE = """再?(?:更正为|改为|应为)[，,、：:]*请?"""
     private const val CUSTOMER = "(?:顾客|旅客|乘客|患者|客人|先生|女士)"
-    private const val PREVIOUS = "号$CUSTOMER?[，,。；;、]*$CHANGE"
+    private const val PREVIOUS = "(?:号$CUSTOMER?|$CUSTOMER)$SERVICE_ACTION?[，,。；;、]*$CHANGE"
+    private val customerTail = Regex("^号(?:$CUSTOMER|$SERVICE_ACTION)")
+    internal fun isCustomerTail(tail: String) =
+        customerTail.containsMatchIn(tail) && !hasPlaceSuffix(tail)
+
     private val correctedLead = Regex("[0-9零〇幺一二两三四五六七八九十百千万]$PREVIOUS$")
-    private val correctedPrefix = aliases.keys.joinToString("|", "(?:[A-Za-zＡ-Ｚａ-ｚ]|第|", ")?", transform = { Regex.escape(it) })
+    private val correctedPrefix = aliases.keys.joinToString("|", "(?:[A-Za-zＡ-Ｚａ-ｚ]{1,2}|第|", ")?", transform = { Regex.escape(it) })
     private val correctedTail = Regex(
-        "^$PREVIOUS$correctedPrefix[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{2,8}号" +
-            "(?:$CUSTOMER|[，,。！？!?]*$|[，,。；;、]*$CHANGE)"
+        "^$PREVIOUS$correctedPrefix[·•・.‐–—-]*[0-9０-９零〇幺一二两三四五六七八九十百千万]{1,8}[A-Za-zＡ-Ｚａ-ｚ]?" +
+            // A service verb counts at a clause boundary, never inside 取餐窗口.
+            "(?:号?$CUSTOMER(?!服务(?:窗口|柜台))|号(?:去|前往)(?:窗口|柜台)|" +
+            "号$SERVICE_ACTION(?=[，,。！？!?；;、]|$)|号(?:[，,。！？!?]*$|[，,。；;、]*$CHANGE))"
     )
 
     private val directNumericLead = Regex(
-        """(?:请|轮到|叫到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|排队号码|取餐号码)(?:是|为)?)[，,、：:]*$"""
+        """(?:请|轮到|(?:下一位|下一个|叫号|排号|取餐号|就诊号|排队号码|取餐号码)(?:是|为)?)[，,、：:]*$"""
     )
 
     private fun numericLead(before: String): NumericLead {
         val lead = before.filterNot(Char::isWhitespace)
         return when {
-            lead.isEmpty() || directNumericLead.containsMatchIn(lead) ||
+            lead.isEmpty() || directNumericLead.containsMatchIn(lead) || announced.containsMatchIn(lead) ||
                 ('为' in lead && correctedLead.containsMatchIn(lead)) -> NumericLead.DIRECT
             lead.endsWith("第") -> NumericLead.ORDINAL
             // One unrecognized Mandarin syllable in place of 请 may support a
@@ -164,6 +174,16 @@ object QueueNumberMatcher {
     }
     private fun target(task: WatchTask) = targetPattern.matchEntire(
         task.keyword.trim().removeSuffix("检票口").removeSuffix("登机口").removeSuffix("号").replace(" ", "").replace("-", ""))
+
+    // Exact ticket identity accepts all shapes the number matcher supports.
+    // Keep the narrower evidence rules used by the supplementary decoders separate.
+    internal fun ticketCode(keyword: String, category: TaskCategory): String? {
+        if (category != TaskCategory.QUEUE_NUMBER) return null
+        return keyword.trim().removeSuffix("号").replace(" ", "").replace("-", "")
+            .takeIf(targetPattern::matches)?.uppercase()
+    }
+
+    internal fun ticketCode(task: WatchTask): String? = ticketCode(task.keyword, task.category)
 
     fun isNumberTask(task: WatchTask): Boolean =
         target(task) != null &&
@@ -222,7 +242,9 @@ object QueueNumberMatcher {
             .replace(Regex("(?<=[0-9零〇幺一二两三四五六七八九十百千万])\\s+(?=[0-9零〇幺一二两三四五六七八九十百千万])"), "")
         return numericRun.findAll(compact).mapNotNull { run ->
             val digits = parseChineseNumber(run.value) ?: return@mapNotNull null
-            val before = compact.substring(0, run.range.first).trimEnd(' ', '\t', '-', ':', '：')
+            val before = compact.substring(0, run.range.first).trimEnd {
+                it.isWhitespace() || it == '\u200B' || it == '-' || it == ':' || it == '：'
+            }
             val after = compact.substring(run.range.last + 1)
             val trimmedAfter = after.trimStart(' ', '\t')
             val prefix = when {
@@ -239,6 +261,8 @@ object QueueNumberMatcher {
                 suffix.length
             else aliases.entries.firstOrNull { after.startsWith(it.key) }?.key?.length ?: 0
             val afterUnitView = normalizedTail(trimmedAfter)
+            val lead = leadBeforePrefix(before, prefix)?.filterNot(Char::isWhitespace).orEmpty()
+            val directed = destinationBefore.containsMatchIn(lead) && !announced.containsMatchIn(lead)
             var isDestination = false
             var isCasual = (metricUnitAfter.containsMatchIn(afterUnitView) ||
                 (prefix.isEmpty() && measurementBefore.containsMatchIn(before)) ||
@@ -246,7 +270,7 @@ object QueueNumberMatcher {
                 before.endsWith("百分之")) && !afterUnitView.startsWith("号")
             if (!isCasual && prefix.isEmpty() && suffix.isEmpty()) {
                 isDestination = hasPlaceSuffix(afterUnitView) ||
-                    (destinationBefore.containsMatchIn(before) && afterUnitView.startsWith("号"))
+                    (directed && afterUnitView.startsWith("号"))
                 if (!isDestination && run.value.none { it in '0'..'9' } && !afterUnitView.startsWith("号")) {
                     isCasual = casualAfter.containsMatchIn(afterUnitView) ||
                         (run.value == "一" && casualBeforeOne.containsMatchIn(before))
@@ -259,7 +283,6 @@ object QueueNumberMatcher {
             val action = closedBareNumberTail.containsMatchIn(tail)
             // “请到A38号取餐” points to a place. Without a direction, wait for a final
             // hypothesis or more words to distinguish “请A38号取餐” from “A38号取餐窗口”.
-            val directed = leadBeforePrefix(before, prefix)?.let(destinationBefore::containsMatchIn) == true
             val roleTail = tail.replaceFirst(repeatedMarker, "号")
             val counter = counterAction.containsMatchIn(roleTail)
             SpokenNumber(prefix, digits, suffix, isDestination, isCasual, closed,

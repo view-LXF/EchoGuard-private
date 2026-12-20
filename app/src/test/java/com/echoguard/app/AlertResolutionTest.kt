@@ -35,6 +35,15 @@ class AlertResolutionTest {
         assertTrue(high.copy(provenance = DataProvenance.DEMO_SIMULATION).hasLiveSource(emptyList(), 7000))
     }
 
+    @Test fun disablingAWatchCategoryRevokesOnlyItsLiveActions() {
+        fun permits(category: TaskCategory) = category != TaskCategory.QUEUE_NUMBER
+        assertFalse(event.hasLiveSource(tasks, 1000, ::permits))
+        assertSame(target, event.currentTask(tasks, 1000))
+        val station = event.copy(detectedTask = unrelated, matchedTaskId = unrelated.id, keyword = unrelated.keyword)
+        assertTrue(station.hasLiveSource(tasks, 1000, ::permits))
+        assertTrue(event.copy(level = MatchLevel.HAZARD_SIREN).hasLiveSource(tasks, 1000, ::permits))
+    }
+
     @Test fun notificationDeadlineDoesNotDisableHistory() {
         var elapsed = 10L
         val window = NotificationActions { elapsed }
@@ -101,6 +110,13 @@ class AlertResolutionTest {
         assertNull(event.resolve(AlertAction.FALSE_ALARM, adjusted.tasks, 1801))
         assertNull(adjusted.event.resolve(AlertAction.FALSE_ALARM, tasks, 1801))
         assertNull(event.copy(id = "old").resolve(AlertAction.COMPLETE, adjusted.tasks, 1801))
+    }
+
+    @Test fun expiredDuplicatesCannotBlockUndoDuringTheCleanupInterval() {
+        val expired = target.copy(id = "old", expiresAtMs = 1000L)
+        val restored = restoredTasks(listOf(unrelated, expired), listOf(target), 1000L)
+        assertEquals(listOf(target, unrelated), restored)
+        assertNotSame(target, restored.first())
     }
 
     @Test fun completionAndUndoNeverResurrectOldNotificationActions() {

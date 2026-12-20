@@ -11,6 +11,7 @@ class SpeechEventTracker(
     private val tailSilenceMs: Long = 550,
     private val maxWaitMs: Long = 2600,
     private val cooldownMs: Long = 6000,
+    private val waitForQueueFinal: () -> Boolean = { false },
     private val strictQueue: () -> Boolean = { false }
 ) {
     data class Completed(
@@ -54,8 +55,13 @@ class SpeechEventTracker(
         for ((id, item) in pending) if (id in competingIds) item.waitForFinal = true
     }
 
-    private fun canFinishEarly(item: Pending) =
-        !strictQueue() || (!item.waitForFinal && QueueGuard.canWakeEarly(item.match))
+    private fun canFinishEarly(item: Pending): Boolean {
+        if (!strictQueue()) return true
+        // First-hit monitoring stops capture irreversibly. Even an apparently
+        // closed customer call can still be corrected to a different number.
+        if (waitForQueueFinal() && item.match.task.category == TaskCategory.QUEUE_NUMBER) return false
+        return !item.waitForFinal && QueueGuard.canWakeEarly(item.match)
+    }
 
     /** An edited, paused or removed task can disappear without another match arriving. */
     @Synchronized
@@ -123,6 +129,11 @@ class SpeechEventTracker(
         enqueue(accepted, endSample)
     }
 
+    private fun coolingDown(id: String, sample: Long, level: MatchLevel): Boolean {
+        val previous = completed[id] ?: return false
+        return sample - previous.sample < samples(cooldownMs) && rank(level) <= previous.rank
+    }
+
     private fun enqueue(match: PinyinFuzzyMatcher.MatchEvaluation, endSample: Long) {
         val key = match.task.id
         val existing = pending[key]
@@ -132,9 +143,7 @@ class SpeechEventTracker(
             }
             return
         }
-        val previous = completed[key]
-        if (previous != null && endSample - previous.sample < samples(cooldownMs) &&
-            rank(match.level) <= previous.rank) return
+        if (coolingDown(key, endSample, match.level)) return
         val rawStart = (endSample - samples(preRollMs)).coerceAtLeast(0)
         val adaptedStart = if (utteranceStartSample >= 0 && endSample - lastVoiceEnd <= samples(1500)) {
             maxOf(rawStart, utteranceStartSample)
@@ -181,6 +190,11 @@ class SpeechEventTracker(
             // A tentative review can still become a window label or a longer number.
             if (!isFinal && !canFinishEarly(item)) continue
             if (isFinal || quietTail || timedOut) {
+                // A high-confidence partial can become another review in the same cooldown.
+                if (coolingDown(entry.key, item.triggerSample, item.match.level)) {
+                    iterator.remove()
+                    continue
+                }
                 val clipEnd = minOf(endSample, lastVoiceEnd + samples(250))
                     .coerceAtLeast(item.triggerSample)
                 ready.add(Completed(item.match, item.startSample, clipEnd, timedOut && !isFinal && !quietTail))

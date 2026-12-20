@@ -49,6 +49,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -343,6 +346,10 @@ fun TransparencyScreen(
                 }
                 Spacer(Modifier.height(6.dp))
                 Slider(
+                    modifier = Modifier.semantics {
+                        contentDescription = "监听灵敏度"
+                        stateDescription = "$dbValue dBFS"
+                    },
                     value = state.scenarioControl.vadSensitivityDb,
                     valueRange = -62f..-25f,
                     colors = echoSliderColors(),

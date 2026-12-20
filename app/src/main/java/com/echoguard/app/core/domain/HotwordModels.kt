@@ -75,6 +75,17 @@ data class WatchTask(
     }
 }
 
+internal fun WatchTask.sameKeywordAs(word: String, type: TaskCategory): Boolean {
+    if (keyword.equals(word, ignoreCase = true)) return true
+    val code = QueueNumberMatcher.ticketCode(this) ?: return false
+    return code == QueueNumberMatcher.ticketCode(word, type)
+}
+
+/** Only the fields owned by the editor can make a draft stale. */
+internal fun WatchTask.matchesDraft(source: WatchTask): Boolean =
+    id == source.id && keyword == source.keyword && category == source.category &&
+        createdAtMs == source.createdAtMs && expiresAtMs == source.expiresAtMs
+
 /**
  * 原地编辑监听词纯函数：保留列表顺序与既有启用开关；
  * 仅修改类别或倒计时时保留历史误报校准阈值；若修改为列表中已存在词条则自动合并去重。
@@ -85,35 +96,43 @@ fun applyTaskEdit(
     newKeyword: String,
     newCategory: TaskCategory,
     ttlMinutes: Int?,
-    nowMs: Long = System.currentTimeMillis()
+    nowMs: Long = System.currentTimeMillis(),
+    keepDeadline: Boolean = false,
+    expected: WatchTask? = null
 ): List<WatchTask> {
     val cleaned = newKeyword.trim()
     if (cleaned.isEmpty()) return tasks
     // 编辑期间原任务可能已结束或到期，先核对原任务再合并同名项。
-    if (tasks.none { it.id == taskId && !it.isExpired(nowMs) }) return tasks
-    val newExpiresAt = ttlMinutes?.let { nowMs + it * 60_000L }
+    val live = tasks.filterNot { it.isExpired(nowMs) }
+    val source = live.firstOrNull { it.id == taskId } ?: return tasks
+    if (expected != null && !source.matchesDraft(expected)) return tasks
+    val newExpiresAt = when {
+        ttlMinutes == null -> null
+        keepDeadline && source.expiresAtMs != null -> source.expiresAtMs
+        else -> nowMs + ttlMinutes * 60_000L
+    }
 
-    val duplicate = tasks.firstOrNull { it.id != taskId && it.keyword.equals(cleaned, ignoreCase = true) }
+    val duplicate = live.firstOrNull { it.id != taskId && it.sameKeywordAs(cleaned, newCategory) }
     if (duplicate != null) {
-        return tasks.mapNotNull { item ->
+        return live.mapNotNull { item ->
             when (item.id) {
                 taskId -> null
                 duplicate.id -> item.copy(
                     keyword = cleaned,
                     category = newCategory,
                     expiresAtMs = newExpiresAt,
-                    isActive = true
+                    isActive = item.isActive || source.isActive
                 )
                 else -> item
             }
         }
     }
 
-    return tasks.map { item ->
+    return live.map { item ->
         if (item.id != taskId) {
             item
         } else {
-            val sameKeyword = item.keyword.equals(cleaned, ignoreCase = true)
+            val sameKeyword = item.sameKeywordAs(cleaned, newCategory)
             item.copy(
                 keyword = cleaned,
                 category = newCategory,

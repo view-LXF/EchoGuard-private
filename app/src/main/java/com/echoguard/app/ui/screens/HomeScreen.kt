@@ -140,7 +140,7 @@ fun HomeScreen(
     onGalleryOcrClick: () -> Unit,
     onDismissOcrResult: () -> Unit,
     onAddTask: (String, TaskCategory, Int?) -> Unit,
-    onUpdateTask: (String, String, TaskCategory, Int?) -> Unit = { _, kw, cat, ttl -> onAddTask(kw, cat, ttl) },
+    onUpdateTask: (WatchTask, String, TaskCategory, Int?, Boolean) -> Unit = { _, kw, cat, ttl, _ -> onAddTask(kw, cat, ttl) },
     onToggleTask: (String) -> Unit,
     onRemoveTasks: (List<WatchTask>) -> Unit,
     onSelectMode: (MonitoringMode) -> Unit,
@@ -852,10 +852,21 @@ fun HomeScreen(
                 }
             }
             if (scene != null) Text("请输入您要听的内容，例如「${scene.example}」。", color = c.textSecondary)
-            TaskComposer(state, initial = editing, defaultCategory = defaultCategory,
-                focusOnOpen = editing == null, onRequestStart = onToggleMonitoring) { word, category, ttl ->
-                if (editing == null) addQuick(word, category, ttl)
-                else onUpdateTask(editing.id, word, category, ttl)
+            // Keep the draft's source across recompositions and process recreation.
+            // Pausing and calibration are independent and stay on the live task.
+            val opened = editing?.let { task ->
+                val keyword = rememberSaveable(task.id) { task.keyword }
+                val category = rememberSaveable(task.id) { task.category }
+                val created = rememberSaveable(task.id) { task.createdAtMs }
+                val expires by rememberSaveable(task.id) { mutableStateOf(task.expiresAtMs) }
+                task.copy(keyword = keyword, category = category, createdAtMs = created, expiresAtMs = expires)
+            }
+            var timeEdited by rememberSaveable(editingId) { mutableStateOf(false) }
+            TaskComposer(state, initial = opened, defaultCategory = defaultCategory,
+                focusOnOpen = opened == null, onRequestStart = onToggleMonitoring,
+                timeEdited = timeEdited, onDurationEdited = { timeEdited = true }) { word, category, ttl ->
+                if (opened == null) addQuick(word, category, ttl)
+                else onUpdateTask(opened, word, category, ttl, !timeEdited)
                 showEditor = false
             }
         }

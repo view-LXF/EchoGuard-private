@@ -21,6 +21,25 @@ DATA = ROOT / 'docs/experiments'
 HERE = Path(__file__).resolve().parent
 
 
+def explain_delivery_diff(expected, actual):
+    """Show affected cases before failing the full archive equality check."""
+    before = expected.get('studies', expected)
+    after = actual.get('studies', actual)
+    for name in sorted(before.keys() & after.keys()):
+        left, right = before[name], after[name]
+        for field in ('changes', 'skipped'):
+            def details(entry):
+                if field == 'skipped':
+                    return {key: True for key in entry[field]}
+                return {row['id']: (row['target'], row['guard'], row['delivery']) for row in entry[field]}
+
+            original, current = details(left), details(right)
+            for key in sorted(original.keys() | current.keys()):
+                if original.get(key) != current.get(key):
+                    print('Delivery diff', name, field, key, 'archive', original.get(key),
+                          'recalculated', current.get(key), flush=True)
+
+
 def read_checks():
     rows, _ = load_all()
     check(len(rows) == 493, 'Missing legacy or holdout data')
@@ -82,7 +101,10 @@ def kotlin_checks(source):
             if p.returncode:
                 print(p.stdout)
                 p.check_returncode()
-            check(read(out)==read(expected), f'Recalculated JSON differs from {expected}')
+            calculated, archive = read(out), read(expected)
+            if calculated != archive and script == 'delivery':
+                explain_delivery_diff(archive, calculated)
+            check(calculated == archive, f'Recalculated JSON differs from {expected}')
             print('PASS ',expected.relative_to(DATA).as_posix(), flush=True)
             out.unlink()
 
