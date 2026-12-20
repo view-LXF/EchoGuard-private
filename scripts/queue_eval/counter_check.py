@@ -15,20 +15,23 @@ DATA = ROOT / 'docs/experiments/counter-check'
 LETTERS = 'ABDH'
 SUFFIXES = {'initial': ('32', '71', '274', '615'), 'followup': ('79', '356'), 'challenge': ('53', '482')}
 SIZES = {'initial': (88, 168), 'followup': (90, 150), 'challenge': (114, 174)}
-# Immutable historical outputs. The current rules are independently rerun by verify_all --kotlin.
+# Freeze each published decision, path and retry flag, including the last scored policy.
 REFERENCES = {
     'challenge': {
         'bd7644a': 'e8ab3e10c336322444d5ce79dc58afa4eff7671690f4be477c08d8758bbdc776',
+        'current': 'a70cf1639482cbe272d670d26a8d4f7a95a0fe28e03fb6d05048f6ebbbdadf06',
     },
     'initial': {
         'bd7644a': '30e14792611addf1e9f3b5c78970f0c30e5f358970642072e0fdb90d08069c69',
         'ac2159e': 'c08601e09d5136324b05646cfd4fd8cff561418fcc0651b0d9254a5acc6e9aae',
         '93c68c9': '8c0a2a802ae0a0f96a470ec9faa38a2ad5a3e1c791a2736f046e2168c187aaf1',
+        'current': '561112cacfb38dfd44a7f1be793270f0fd98af73e00f2153fae6e9ede8c7b806',
     },
     'followup': {
         'bd7644a': '85b2f6081e60e8a3c17412bac4c5c35301d6045f7f95aa70f6fa44763f7f8919',
         'ac2159e': 'e66ed0d49f28a87fdde707b568bff482674b92a4e3d0ced3b6094d1773241a21',
         '93c68c9': '6d93b8d600d51702a513a6564b1e3c39372741bdea7370385be6f18924c02d1d',
+        'current': '6af5c3ed11133214407b8b427c17c4171a889ae74746856f3f1043f6a9f1544f',
     },
 }
 
@@ -147,10 +150,9 @@ def calculate(folder, group, classes=None):
 
 def verify(folder, group, *, verbose=True):
     hashes, _, decoded = inputs(folder, group)
-    for revision in (*REFERENCES[group], 'current'):
+    for revision, expected in REFERENCES[group].items():
         path = folder/(revision+'.json')
-        if revision != 'current':
-            check(digest(path) == REFERENCES[group][revision], 'Changed revision snapshot ' + revision)
+        check(digest(path) == expected, 'Changed revision snapshot ' + revision)
         report = read(path)
         rows = report['rows']
         check(all(report[k] == v for k, v in hashes.items()), 'Changed input snapshot')
