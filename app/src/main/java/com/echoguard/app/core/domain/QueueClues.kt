@@ -37,7 +37,9 @@ data class QueueClues internal constructor(
         else -> "只有一路读到排号，不能确认字母和数字。请看叫号屏。"
     }
 
-    fun remainingMs(nowMs: Long): Long = (expiresAtMs - nowMs).coerceIn(0L, LIFETIME_MS)
+    // Waiting to enter a dispatcher must not extend a button-initiated request.
+    fun remainingMs(nowMs: Long, clickedAtMs: Long = expiresAtMs - LIFETIME_MS): Long =
+        minOf(expiresAtMs - nowMs, LIFETIME_MS - (nowMs - clickedAtMs)).coerceIn(0L, LIFETIME_MS)
 
     companion object {
         const val LIFETIME_MS = 15_000L
@@ -135,6 +137,7 @@ data class QueueClues internal constructor(
                 }
                 checkActive() // A changed session or expired request invalidates both readings.
                 val two = secondaryText?.let { extract(it) }
+                checkActive()
                 return QueueClues(one, two, signal, pcm.size / 16L, startedMs + LIFETIME_MS, failed)
             } finally {
                 part?.fill(0)

@@ -112,6 +112,13 @@ class QueueCluesTest {
         assertNull(pair("A038", "H38").shared)
     }
 
+    @Test fun schedulingDelayDoesNotExtendTheVisibleLifetime() {
+        val clue = QueueClues.read(ShortArray(8_000) { 400 }, 3000L, {}, { "请A38号顾客" }, null)
+        assertEquals(12_500L, clue.remainingMs(3500L, clickedAtMs = 1000L))
+        assertEquals(0L, clue.remainingMs(16000L, clickedAtMs = 1000L))
+        assertEquals(0L, clue.remainingMs(18000L, clickedAtMs = 5000L))
+    }
+
     @Test fun optionalDecoderFailureKeepsOnlyUnconfirmedPrimaryUntilTheOriginalDeadline() {
         val pcm = ShortArray(112_000) { 400 }
         var window: ShortArray? = null
