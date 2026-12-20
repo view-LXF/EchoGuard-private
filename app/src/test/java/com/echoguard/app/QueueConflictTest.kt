@@ -1,0 +1,63 @@
+package com.echoguard.app
+
+import com.echoguard.app.core.domain.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class QueueConflictTest {
+    private fun task(code: String) =
+        WatchTask(code, code, TaskCategory.QUEUE_NUMBER, createdAtMs = 0, expiresAtMs = null)
+
+    private fun direct(code: String, text: String) =
+        QueueNumberMatcher.match(text, task(code))?.let(QueueDelivery::primary)?.level
+
+    @Test fun competingTasksWaitForTheCorrectedFinal() {
+        for ((first, last) in listOf("38" to "A38", "A38" to "38", "A38" to "B38")) {
+            val tasks = listOf(task(first), task(last))
+            val tracker = SpeechEventTracker(strictQueue = { true })
+            tracker.reconcileTasks(tasks)
+            fun feed(code: String, sample: Long, final: Boolean) {
+                val text = "请${code}号顾客取餐"
+                tracker.reconcilePrimaryText(text, final)
+                for (task in tasks) QueueNumberMatcher.match(text, task)?.let { tracker.offer(it, sample) }
+                assertTrue("$first -> $last early $code", tracker.pollInstantWake(sample).isEmpty())
+            }
+            feed(first, 16000, false)
+            assertTrue(tracker.advance(25600, false).isEmpty())
+            assertTrue(tracker.advance(60000, false).isEmpty())
+            feed(last, 64000, true)
+            assertEquals(listOf(last), tracker.advance(64000, false, true).map { it.match.task.keyword })
+        }
+    }
+
+    @Test fun twoSeparateCallsStillReachBothTickets() {
+        val tasks = listOf(task("38"), task("A38"))
+        val text = "请A38号顾客取餐，另请38号顾客取餐"
+        val tracker = SpeechEventTracker(strictQueue = { true })
+        tracker.reconcileTasks(tasks)
+        for (task in tasks) QueueNumberMatcher.match(text, task)?.let { tracker.offer(it, 16000) }
+        assertEquals(setOf("A38", "38"), tracker.advance(16500, false, true).map { it.match.task.keyword }.toSet())
+    }
+
+    @Test fun correctedIdentifierCannotTriggerTheWithdrawnTicket() {
+        val text = "请38号顾客，更正为A38号顾客取餐"
+        assertNull(direct("38", text))
+        assertEquals(MatchLevel.HIGH_CONFIDENCE, direct("A38", text))
+        assertNull(direct("38", "38号顾客，更正为Ａ 38号"))
+        assertEquals(MatchLevel.HIGH_CONFIDENCE, direct("38", "请38号顾客，改为A38号窗口取餐"))
+    }
+
+    @Test fun recallDoesNotLoseAnExplicitLetter() {
+        for (text in listOf("请Ａ38号顾客", "请A·38号顾客", "请a — 38号顾客")) {
+            assertFalse(text, "38" in QueueClues.extract(text))
+        }
+        assertEquals(listOf("38"), QueueClues.extract("请38号顾客到A38号窗口"))
+    }
+
+    @Test fun otherCustomersWithoutHaoCannotLicenseAReview() {
+        for (primary in listOf("请B38顾客取餐", "请A038顾客取餐", "请B38顾客和C38顾客取餐")) {
+            val views = QueueObservation(primary, "请A38号顾客取餐", "", "", emptyList(), emptyList(), "", "")
+            assertEquals(primary, QueueDecision.MISS, QueueComparison.decide(views, "A38", true).decision)
+        }
+    }
+}

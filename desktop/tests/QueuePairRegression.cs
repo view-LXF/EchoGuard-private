@@ -207,9 +207,33 @@ namespace EchoGuardDesktop
                 (old ? "reproduced" : "blocked"));
         }
 
+#if !PAIR_BASELINE
+        static void CheckConflictingCalls()
+        {
+            var bare = Ticket("38");
+            const string correction = "请38号顾客，更正为A38号顾客取餐";
+            int unknown = Early(bare, "请为38号顾客取餐");
+            int ordinal = Early(bare, "请第38号顾客取餐");
+            int corrected = Early(bare, correction);
+            bool window = Review("38", "请到A38号窗口", "请38号顾客取餐", "", true).Match != null;
+            Console.WriteLine("bare 38: unknown wake={0}, ordinal wake={1}, withdrawn wake={2}, window review={3}",
+                unknown, ordinal, corrected, window);
+            Check(unknown == 0, "unknown prefix woke bare 38");
+            Check(ordinal == 0, "ordinal woke bare 38");
+            Check(corrected == 0, "corrected ticket still rang");
+            Check(!window, "window converted to a customer call");
+            Check(Manual(QueueNumberMatcher.LiveQueue(QueueNumberMatcher.MatchNumber("请第38号顾客取餐", bare))),
+                "genuine ordinal should remain reviewable");
+            Check(Early(bare, "请38号顾客到A38号窗口") == 1, "genuine bare call suppressed");
+        }
+#endif
+
         public static void Main(string[] args)
         {
             Replay(args[0]);
+#if !PAIR_BASELINE
+            CheckConflictingCalls();
+#endif
             Console.WriteLine("PASS {0} {1} C# rule assertions", args[0], checks);
         }
     }

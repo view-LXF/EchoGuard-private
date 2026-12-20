@@ -31,7 +31,7 @@ main=app/src/main/java/com/echoguard/app/core
 test=app/src/test/java/com/echoguard/app
 domain=(BoundedReviewQueue BroadcastChangeDetector HotwordModels MonitoringMode SpeechEventTracker SpeechMatchPolicy QueueNumberMatcher PinyinFuzzyMatcher NoiseReviewPolicy DialectReviewPolicy
         QueueCallReview NoiseReviewPipeline QueueClues QueueComparison QueueDelivery QueueGuard QueuePrefixReview)
-tests=(SpeechEventTrackerTest WatchTaskLifecycleTest DialectReviewPolicyTest NoiseReviewTest PinyinFuzzyMatcherTest
+tests=(QueueConflictTest SpeechEventTrackerTest WatchTaskLifecycleTest DialectReviewPolicyTest NoiseReviewTest PinyinFuzzyMatcherTest
        ReviewBudgetTest BoundedReviewQueueTest StreamingRegressionTest CircularAudioBufferTest QueueCallReviewTest QueueCluesTest QueueDeliveryTest QueueDestinationTest QueueGuardTest QueuePrefixReviewTest)
 sources=("$scratch/Immutable.kt" "$test/ReviewReplay.kt" "$main/audio/"{CircularAudioBuffer,TwoStageVadGate,FarFieldAudioBooster,NoiseReviewFilter,SpectralVoiceEnhancer,QueueRetryAudio}.kt)
 for name in "${domain[@]}"; do sources+=("$main/domain/$name.kt"); done
