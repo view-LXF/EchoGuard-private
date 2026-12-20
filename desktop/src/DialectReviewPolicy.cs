@@ -41,7 +41,7 @@ namespace EchoGuardDesktop
                     if (QueueNumberMatcher.HasConflictingIdentifier(primary ?? "", task))
                     {
                         bool separatelySpoken = !QueueNumberMatcher.HasConflictingNumber(primary ?? "", task) &&
-                            AnyNotifiedDistinct(primary ?? "", dialectText, notified, task);
+                            AnyNotifiedDistinct(primary ?? "", dialectText, notified, task, strictQueue);
                         if (!separatelySpoken) continue;
                     }
                     if (strictQueue && !QueueNumberMatcher.AcceptsQueueReview(primary, dialectText, task)) continue;
@@ -81,18 +81,18 @@ namespace EchoGuardDesktop
             {
                 if (alreadyNotifiedTaskIds != null && alreadyNotifiedTaskIds.Contains(c.Task.Id))
                 {
-                    if (!DistinctEvidence(dialectText, c.Task, result.Task)) return null;
+                    if (!DistinctEvidence(dialectText, c.Task, result.Task, strictQueue)) return null;
                 }
             }
             return result;
         }
 
-        private static bool AnyNotifiedDistinct(string primary, string dialectText, List<WatchTask> notified, WatchTask task)
+        private static bool AnyNotifiedDistinct(string primary, string dialectText, List<WatchTask> notified, WatchTask task, bool strictQueue)
         {
             foreach (WatchTask n in notified)
             {
-                if (QueueNumberMatcher.HasClosedTargetBoundary(primary, n) &&
-                    QueueNumberMatcher.HasDistinctClosedTargets(dialectText, n, task))
+                if (QueueNumberMatcher.HasClosedTargetBoundary(primary, n, false, strictQueue) &&
+                    QueueNumberMatcher.HasDistinctClosedTargets(dialectText, n, task, strictQueue))
                 {
                     return true;
                 }
@@ -100,10 +100,10 @@ namespace EchoGuardDesktop
             return false;
         }
 
-        private static bool DistinctEvidence(string text, WatchTask first, WatchTask second)
+        private static bool DistinctEvidence(string text, WatchTask first, WatchTask second, bool strictQueue)
         {
             if (QueueNumberMatcher.CanHandle(first) && QueueNumberMatcher.CanHandle(second))
-                return QueueNumberMatcher.HasDistinctClosedTargets(text, first, second);
+                return QueueNumberMatcher.HasDistinctClosedTargets(text, first, second, strictQueue);
             if (QueueNumberMatcher.CanHandle(first) || QueueNumberMatcher.CanHandle(second)) return false;
 
             string speech = CompactRx.Replace(text ?? "", "").ToLowerInvariant();

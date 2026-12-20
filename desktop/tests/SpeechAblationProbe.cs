@@ -427,6 +427,9 @@ namespace EchoGuardDesktop
                         review = NoiseReviewPipeline.Run(lastPrimary, speech, tasks, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                             engine.TranscribePrimaryPcm, engine.TranscribePrimaryAlternatives, strictQueue);
                         reviewDecodeMs = reviewClock.Elapsed.TotalMilliseconds;
+                        if (strictQueue && review.Match != null && (review.Match.Level != MatchLevel.FUZZY_SUSPECT ||
+                            review.Match.Confidence >= review.Match.Task.HighThreshold))
+                            throw new InvalidOperationException("Noise review escaped the manual-only cap.");
                         reviewedText = review.ReviewedText;
                         if (review.Match != null && reviewDecodeMs <= 6000)
                         {
@@ -437,6 +440,9 @@ namespace EchoGuardDesktop
                             string dialectText = dialect.Transcribe(speech);
                             var dMatch = DialectReviewPolicy.Choose(lastPrimary, dialectText, tasks, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), strictQueue: strictQueue);
                             reviewDecodeMs = reviewClock.Elapsed.TotalMilliseconds;
+                            if (strictQueue && dMatch != null && (dMatch.Level != MatchLevel.FUZZY_SUSPECT ||
+                                dMatch.Confidence >= dMatch.Task.HighThreshold))
+                                throw new InvalidOperationException("Dialect review escaped the manual-only cap.");
                             if (dMatch != null && reviewDecodeMs <= 6000)
                             {
                                 review.Match = dMatch;

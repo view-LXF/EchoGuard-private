@@ -78,12 +78,36 @@ namespace EchoGuardDesktop
             }
             Check(Review("D38", "请第三十八号顾客取餐", "请D38号顾客取餐", "请弟三十八号顾客取餐", true)
                 .Match == null, "ordinal restored as D");
-            Console.WriteLine("observed false cues: bare={0}, incomplete zero={1}, mixed early={2}, distinct={3}",
-                NoiseReviewPolicy.Choose("下一位是205号顾客取餐", complete, new[] { task }, 0) != null,
-                NoiseReviewPolicy.Choose("请B205", "请B0205号顾客取餐", new[] { Ticket("B0205") }, 0) != null,
-                Early(Ticket("A038"), "请A38号顾客取餐，A038号患者"),
-                DialectReviewPolicy.Choose("请A0205号顾客取餐", "请A205号顾客取餐，请B205号顾客取餐",
-                    new[] { Ticket("A0205"), task }, 0, new HashSet<string> { "A0205" }) != null);
+            bool old = version == "before";
+            var padded = Ticket("B0205");
+            const string paddedCall = "请B0205号顾客取餐";
+            foreach (var spoken in new[] { "下一位是205号顾客取餐", "叫号为 205号顾客", "下一位，为：205号" })
+            {
+                Check((NoiseReviewPolicy.Choose(spoken, complete, new[] { task }, 0) != null) == old, "missing prefix");
+                Check((DialectReviewPolicy.Choose(spoken, complete, new[] { task }, 0) != null) == old, "dialect prefix");
+                Check((Review("B205", spoken, "", complete, true).Match != null) == old, "consensus prefix");
+            }
+            foreach (var spoken in new[] { "请B205", "请比二百零五" })
+            {
+                Check((NoiseReviewPolicy.Choose(spoken, paddedCall, new[] { padded }, 0) != null) == old, "extra zero");
+                Check((DialectReviewPolicy.Choose(spoken, paddedCall, new[] { padded }, 0) != null) == old, "dialect zero");
+            }
+            Check(Early(Ticket("A038"), "请A38号顾客取餐，A038号患者") == (old ? 1 : 0), "borrowed boundary");
+            Check(Early(Ticket("A038"), "请A038号顾客取餐，A38号患者") == 1, "own boundary");
+            var tickets = new[] { Ticket("A0205"), task };
+            var notified = new HashSet<string> { "A0205" };
+            const string a = "请A0205号顾客取餐";
+            const string wrong = "请A205号顾客取餐";
+            Check((DialectReviewPolicy.Choose(a, wrong + "，" + complete, tickets, 0, notified) != null) == old,
+                "second decoder omitted prior ticket zero");
+            Check((DialectReviewPolicy.Choose(wrong, a + "，" + complete, tickets, 0, notified) != null) == old,
+                "primary omitted prior ticket zero");
+            Check(Manual(DialectReviewPolicy.Choose(a, a + "，" + complete, tickets, 0, notified)),
+                "two genuine distinct calls");
+            Check(Manual(DialectReviewPolicy.Choose(a, wrong + "，" + complete, tickets, 0, notified, false)),
+                "legacy replay changed");
+            Console.WriteLine("bare prefix / padded number / borrowed early cue / notified ticket controls: " +
+                (old ? "reproduced" : "blocked"));
         }
 
         public static void Main(string[] args)

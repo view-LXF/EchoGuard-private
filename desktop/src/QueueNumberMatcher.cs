@@ -38,7 +38,7 @@ namespace EchoGuardDesktop
         static readonly Regex DestinationAfter = new Regex(@"^(?:号|个)?\s*(?:窗口|柜台|柜才|诊室|科室|餐台|餐才|收银台|吧台|桌|楼|层|通道|出口|入口)");
         const string ServiceAction = @"(?:取餐|拿餐|领餐|拎餐|攞餐|取茶|取饮|取药|领药|抓药|抽血|缴费|取件|拿件|取号|就诊|候诊|进诊|办理)";
         static readonly Regex QueueMarker = new Regex(@"^(?:[号好][\s，,、：:]*)+");
-        static readonly Regex BareQueueLead = new Regex(@"(?:^|请|第|轮到|叫号|排号|取餐号|下一位|下一个|现在)[\s，,：:]*$");
+        static readonly Regex BareQueueLead = new Regex(@"(?:^|请|第|轮到|叫号|排号|取餐号|下一位|下一个|现在)[\s，,：:]*(?:[是为][\s，,：:]*)?$");
         static readonly Regex Direction = new Regex(@"(?:(?<!轮)到|去|至|前往)$");
         static readonly Regex CounterAction = new Regex(@"^号?(?:" + ServiceAction + @"|领取|挂号)\s*");
         static readonly Regex CounterTail = new Regex(@"^(?:窗口|窗$|柜|口)");
@@ -208,15 +208,23 @@ namespace EchoGuardDesktop
         }
         internal static bool HasClosedTargetBoundary(string text, WatchTask task, bool requireCallAction)
         {
+            return HasClosedTargetBoundary(text, task, requireCallAction, requireCallAction);
+        }
+        internal static bool HasClosedTargetBoundary(string text, WatchTask task, bool requireCallAction, bool strictQueue)
+        {
             Match target = GetTarget(task);
             if (!target.Success || !CanHandle(task)) return false;
             foreach (Number number in Extract(text))
-                if (IsClosedExact(number, task, target) &&
+                if (IsClosedExact(number, task, target, strictQueue) &&
                     (!requireCallAction || task.Category != TaskCategory.QUEUE_NUMBER || number.HasCallAction)) return true;
             return false;
         }
         /// <summary>要求同一句话中存在两个互不重叠的完整目标识别串，防止将单个模糊叫号误拆分为两个任务。</summary>
         public static bool HasDistinctClosedTargets(string text, WatchTask first, WatchTask second)
+        {
+            return HasDistinctClosedTargets(text, first, second, false);
+        }
+        internal static bool HasDistinctClosedTargets(string text, WatchTask first, WatchTask second, bool strictQueue)
         {
             if (!CanHandle(first) || !CanHandle(second)) return false;
             Match firstTarget = GetTarget(first);
@@ -225,20 +233,23 @@ namespace EchoGuardDesktop
             List<Number> candidates = Extract(text);
             for (int i = 0; i < candidates.Count; i++)
             {
-                if (!IsClosedExact(candidates[i], first, firstTarget)) continue;
+                if (!IsClosedExact(candidates[i], first, firstTarget, strictQueue)) continue;
                 for (int j = 0; j < candidates.Count; j++)
                 {
-                    if (i != j && IsClosedExact(candidates[j], second, secondTarget)) return true;
+                    if (i != j && IsClosedExact(candidates[j], second, secondTarget, strictQueue)) return true;
                 }
             }
             return false;
         }
-        static bool IsClosedExact(Number number, WatchTask task, Match target)
+        static bool IsClosedExact(Number number, WatchTask task, Match target, bool strictQueue)
         {
             return !number.IsContextualNonIdentifier(task) &&
                 (number.IsRightBoundaryClosed || (task.Category == TaskCategory.QUEUE_NUMBER && number.HasCallAction)) &&
                 number.Prefix == target.Groups[1].Value.ToUpperInvariant() &&
-                DigitsEquivalent(number.Digits, target.Groups[2].Value) &&
+                // A sibling call without the leading zero cannot provide this ticket's boundary.
+                (strictQueue && StrictQueueTarget(task) != null
+                    ? number.Digits == target.Groups[2].Value
+                    : DigitsEquivalent(number.Digits, target.Groups[2].Value)) &&
                 number.Suffix == target.Groups[3].Value.ToUpperInvariant();
         }
         public static bool HasConflictingNumber(string text, WatchTask task)
@@ -344,8 +355,9 @@ namespace EchoGuardDesktop
                 // "第38号" conflicts with D38 even if the action that follows is unknown.
                 // A floor or window by itself is not a competing call.
                 if (prefix.Length != 0 && n.IsBareCall && !n.IsContextualNonIdentifier(task)) return false;
-                if (!ReviewableCall(n, task)) continue;
-                if (n.Prefix == prefix && n.Digits != digits && DigitsEquivalent(n.Digits, digits)) return false;
+                // A truncated primary such as B205 is not evidence for B0205.
+                if (!n.IsContextualNonIdentifier(task) && n.Prefix == prefix && n.Digits != digits &&
+                    DigitsEquivalent(n.Digits, digits)) return false;
             }
             return true;
         }
