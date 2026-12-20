@@ -23,10 +23,15 @@ namespace EchoGuardDesktop
                     case "replay_5s": ReplayLast5Seconds(); break;
                     case "replay_event": ReplayEvent(Value(data,"id"),!data.ContainsKey("enhanced") || Convert.ToBoolean(data["enhanced"])); break;
                     case "clear_error": _lastError=""; PushFullState(false); break;
-                    case "dismiss": _hideBanner=true; PushFullState(false); break;
+                    case "dismiss":
+                        if(_events.Count>0 && _events[0].Id==Value(data,"id")) {
+                            _hideBanner=true; PushFullState(false);
+                        }
+                        break;
                     case "clear_buffer": ClearAudio(); break;
                     case "toggle_mini_capsule": ToggleMini(); break;
-                    case "add_task": AddTask(Value(data,"keyword"),Value(data,"category"),data.ContainsKey("ttl")?Convert.ToInt32(data["ttl"]):60,Value(data,"id")); break;
+                    case "add_task": AddTask(Value(data,"keyword"),Value(data,"category"),data.ContainsKey("ttl")?Convert.ToInt32(data["ttl"]):60,
+                        Value(data,"id"),data.ContainsKey("keepDeadline") && Convert.ToBoolean(data["keepDeadline"])); break;
                     case "toggle_task":
                         ChangeTasks(delegate { var task=_tasks.Find(x=>x.Id==Value(data,"id")); if(task!=null)task.IsActive=!task.IsActive; });
                         SaveSettings(); PushFullState(false); break;

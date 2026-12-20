@@ -6,6 +6,20 @@ using System.Threading;
 
 namespace EchoGuardDesktop
 {
+    // Called only on the UI thread. Enhancement may finish out of order.
+    internal sealed class ReplayRequests
+    {
+        object current;
+        internal object Begin() { return current = new object(); }
+        internal void Cancel() { current = null; }
+        internal bool Take(object ticket)
+        {
+            if (ticket == null || ticket != current) return false;
+            current = null;
+            return true;
+        }
+    }
+
     internal sealed partial class MainForm
     {
         void ToggleMonitoring()
@@ -251,6 +265,7 @@ namespace EchoGuardDesktop
                 Level=match.Level,Provenance=provenance,ProcessingLabel=processing,TimestampMs=NowMs(),CreatedMonoMs=MonotonicMs(),RawPcm=raw,EnhancedPcm=enhanced,SnrGainDb=noiseChange,
                 SuggestedNextKeyword=changeSuggestion!=null?changeSuggestion.Keyword:"",
                 SuggestedNextCategory=changeSuggestion!=null?changeSuggestion.Category:TaskCategory.STATION_GATE};
+            _pendingReplay.Cancel();
             _events.Insert(0,alert);
             for(int index=5;index<_events.Count;index++) {
                 if(_events[index].Id==_playingEventId)StopAudio();
@@ -266,13 +281,26 @@ namespace EchoGuardDesktop
                 finally { Array.Clear(loud,0,loud.Length); }
             }
         }
+        readonly ReplayRequests _pendingReplay = new ReplayRequests();
+        void CancelInstantWake() {
+            if (_playbackId.Length == 0) {
+                _audioTimeout.Stop();
+                _ducker.Restore();
+                _duckStatus="";
+            }
+            PostJson(new{type="CANCEL_WAKE"});
+        }
         void TriggerInstantWake(PinyinFuzzyMatcher.MatchResult match) {
             if(!_uiReady || match==null) return;
-            _ducker.Duck(.2f);
-            _audioTimeout.Stop();
-            _audioTimeout.Interval=1600;
-            _audioTimeout.Start();
-            PostJson(new{type="WAKE_CHIME",keyword=match.Task.Keyword,transcript=match.MatchedSnippet??""});
+            _pendingReplay.Cancel();
+            if (_playbackId.Length == 0) {
+                _ducker.Duck(.2f);
+                _audioTimeout.Stop();
+                _audioTimeout.Interval=1600;
+                _audioTimeout.Start();
+            }
+            PostJson(new{type="WAKE_CHIME",id=Guid.NewGuid().ToString("N"),serverMonoMs=MonotonicMs(),
+                keyword=match.Task.Keyword,transcript=match.MatchedSnippet??""});
         }
         static short[] ApplyPlaybackAgc(short[] pcm) {
             if(pcm==null || pcm.Length==0) return new short[0];
@@ -296,12 +324,13 @@ namespace EchoGuardDesktop
         void ReplayLast5Seconds() {
             var clip=_audioBuffer.ReadLastMillis(5000); if(clip.Length==0){ShowError("还没有可重听的声音，请先开启监听");return;}
             long playSession = Interlocked.Read(ref _session);
+            var ticket = _pendingReplay.Begin();
             ThreadPool.QueueUserWorkItem(delegate {
                 short[] enhanced=null;
                 try {
                     float ignored; enhanced=SpectralVoiceEnhancer.Enhance(clip,out ignored);
                     Ui(delegate {
-                        if(!_closing && playSession==Interlocked.Read(ref _session)) {
+                        if(!_closing && playSession==Interlocked.Read(ref _session) && _pendingReplay.Take(ticket)) {
                             try { _playingEventId=""; PlayPcm(enhanced,true,0); } finally { Array.Clear(enhanced,0,enhanced.Length); }
                         } else {
                             Array.Clear(enhanced,0,enhanced.Length);
@@ -347,8 +376,8 @@ namespace EchoGuardDesktop
                 expiresMonoMs=clip==null?(long?)null:clip.CreatedMonoMs+AlertEvent.AudioLifetimeMs});
             PushFullState(false);
         }
-        void FinishAudio(string error) { _audioTimeout.Stop(); _ducker.Restore(); _playbackId=""; _playingEventId=""; if(error.Length>0)ShowError("播放失败："+error); }
-        void StopAudio() { _audioTimeout.Stop(); _ducker.Restore(); _playbackId=""; _playingEventId=""; PostJson(new{type="STOP_AUDIO"}); }
+        void FinishAudio(string error) { _duckStatus=""; _audioTimeout.Stop(); _ducker.Restore(); _playbackId=""; _playingEventId=""; if(error.Length>0)ShowError("播放失败："+error); }
+        void StopAudio() { _pendingReplay.Cancel(); _duckStatus=""; _audioTimeout.Stop(); _ducker.Restore(); _playbackId=""; _playingEventId=""; PostJson(new{type="STOP_AUDIO"}); }
         void ManualSound(string direction) {
             var pcm=new short[10400];
             for(int i=0;i<pcm.Length;i++)pcm[i]=(short)(Math.Sin(2*Math.PI*880*i/16000.0)*Math.Sin(Math.PI*i/pcm.Length)*12000);

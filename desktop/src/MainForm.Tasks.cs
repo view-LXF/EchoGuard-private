@@ -10,7 +10,8 @@ namespace EchoGuardDesktop
 {
     internal static class DesktopTasks
     {
-        internal static void Save(List<WatchTask> tasks, string id, string keyword, TaskCategory category, int ttl, long now)
+        internal static void Save(List<WatchTask> tasks, string id, string keyword, TaskCategory category, int ttl, long now,
+            bool keepDeadline = false)
         {
             keyword = (keyword ?? "").Trim();
             if (keyword.Length == 0 || keyword.Length > 40) throw new ArgumentException("监听词应为1到40个字符");
@@ -38,7 +39,9 @@ namespace EchoGuardDesktop
             task.Keyword = keyword;
             task.Category = category;
             task.IsActive = !editing || edited.IsActive;
-            task.ExpiresAtMs = category == TaskCategory.PERSONAL_NAME ? (long?)null : now + ttl * 60000L;
+            task.ExpiresAtMs = category == TaskCategory.PERSONAL_NAME ? (long?)null
+                : keepDeadline && edited != null && edited.ExpiresAtMs.HasValue ? edited.ExpiresAtMs
+                : now + ttl * 60000L;
             tasks.RemoveAll(t => t.IsExpired(now) && same(t));
         }
 
@@ -204,12 +207,13 @@ namespace EchoGuardDesktop
                 }
                 _reviewQueue.ClearWaiting();
             }
+            CancelInstantWake();
             PushTelemetry();
         }
 
-        void AddTask(string keyword,string category,int ttl,string id) {
+        void AddTask(string keyword,string category,int ttl,string id,bool keepDeadline=false) {
             TaskCategory cat;if(!Enum.TryParse(category,true,out cat))cat=TaskCategory.QUEUE_NUMBER;
-            ChangeTasks(delegate { DesktopTasks.Save(_tasks,id,keyword,cat,ttl,NowMs()); });
+            ChangeTasks(delegate { DesktopTasks.Save(_tasks,id,keyword,cat,ttl,NowMs(),keepDeadline); });
             SaveSettings();PushFullState(false);
         }
         void Feedback(string id,bool accurate) {
@@ -297,7 +301,7 @@ namespace EchoGuardDesktop
             PostJson(new{type="TELEMETRY",isMonitoring=_isMonitoring,bars=_audioBuffer.RecentWaveformPeaks(36),
                 bufSec=_audioBuffer.BufferedSeconds(),rmsDb=_isMonitoring?(float?)_vadGate.CurrentRmsDb:null,sleepPct=_vadGate.SleepRatioPercent,
                 modelMsg=_modelStatus,ready=_ready,dialectReady=_dialectReady,partial=_livePartial,dropped=Interlocked.Read(ref _dropped),
-                serverNow=NowMs(),serverMonoMs=MonotonicMs(),playingEventId=_playbackId.Length>0?_playingEventId:""});
+                serverNow=NowMs(),serverMonoMs=MonotonicMs(),duckStatus=_duckStatus,playingEventId=_playbackId.Length>0?_playingEventId:""});
         }
         void PushFullState(bool showBanner) {
             long nowMs=NowMs(), elapsed=MonotonicMs();
@@ -305,13 +309,13 @@ namespace EchoGuardDesktop
             if(!_uiReady)return;
             var taskViews=new List<object>();lock(_tasks)foreach(var task in _tasks)
                 taskViews.Add(new{id=task.Id,keyword=task.Keyword,category=task.Category.ToString(),catLabel=WatchTask.CategoryLabel(task.Category),
-                    active=task.IsActive,minutes=task.RemainingMinutes(nowMs),highTh=task.HighThreshold,manualReview=task.ManualReviewOnly});
+                    active=task.IsActive,expiresAtMs=task.ExpiresAtMs,minutes=task.RemainingMinutes(nowMs),highTh=task.HighThreshold,manualReview=task.ManualReviewOnly});
             var eventViews=new List<object>();foreach(var alert in _events) {
                 var snap=(alert.EnhancedPcm!=null&&alert.EnhancedPcm.Length>0)?alert.EnhancedPcm:alert.RawPcm;
                 double dur=alert.RawPcm!=null&&alert.RawPcm.Length>0?Math.Round(alert.RawPcm.Length/16000.0,1):0.0;
                 eventViews.Add(new{id=alert.Id,title=alert.Title,transcript=alert.Transcript,
                     level=alert.Level.ToString(),prov=alert.Provenance,feedback=alert.FeedbackGiven,cached=alert.HasAudio,
-                    expiresMonoMs=alert.CreatedMonoMs+AlertEvent.AudioLifetimeMs,
+                    bannerUntilMs=alert.CreatedMonoMs+12000,expiresMonoMs=alert.CreatedMonoMs+AlertEvent.AudioLifetimeMs,
                     timestamp=alert.TimestampMs,processing=alert.ProcessingLabel,suggestedKw=alert.SuggestedNextKeyword??"",
                     durSec=dur,env=ComputeEnvelope(snap,20)});
             }

@@ -153,6 +153,31 @@ namespace EchoGuardDesktop
                 Check(targets.Read(audio, 800, 120800).Length == 120000, "exact oldest sample");
                 Check(targets.Read(audio, audio.SamplePosition-4800, audio.SamplePosition).Length == 4800, "wrapped pre-roll");
             });
+            Test("word edits keep absolute deadlines while time edits explicitly renew", delegate {
+                var tasks = new List<WatchTask>();
+                DesktopTasks.Save(tasks, "", "A38", TaskCategory.QUEUE_NUMBER, 2, 0);
+                DesktopTasks.Save(tasks, tasks[0].Id, "B39", TaskCategory.QUEUE_NUMBER, 1, 61000, true);
+                Check(tasks[0].ExpiresAtMs == 120000, "renaming restarted the countdown");
+                DesktopTasks.Save(tasks, tasks[0].Id, "B39", TaskCategory.QUEUE_NUMBER, 1, 61000, false);
+                Check(tasks[0].ExpiresAtMs == 121000, "explicit renewal ignored");
+                ExpectTaskConflict(delegate {
+                    DesktopTasks.Save(tasks, tasks[0].Id, "C23", TaskCategory.QUEUE_NUMBER, 1, 121000, true);
+                });
+                DesktopTasks.Save(tasks, tasks[0].Id, "小王", TaskCategory.PERSONAL_NAME, 0, 120999, true);
+                Check(!tasks[0].ExpiresAtMs.HasValue, "name retained the old queue timeout");
+                DesktopTasks.Save(tasks, tasks[0].Id, "A38", TaskCategory.QUEUE_NUMBER, 1, 121000, true);
+                Check(tasks[0].ExpiresAtMs == 181000, "missing deadline on conversion from a name");
+            });
+            Test("out of order recent replay cannot override a new event or a stop", delegate {
+                var requests = new ReplayRequests();
+                var slow = requests.Begin();
+                var latest = requests.Begin();
+                Check(!requests.Take(slow), "earlier enhancement played over a newer request");
+                Check(requests.Take(latest) && !requests.Take(latest), "request must play once");
+                var stopped = requests.Begin();
+                requests.Cancel();
+                Check(!requests.Take(stopped), "late enhancement after cancellation");
+            });
             Test("snapshot lifetime and task revocation use independent clocks", delegate {
                 var tasks = new List<WatchTask> { new WatchTask { Id="one", Keyword="A38",
                     Category=TaskCategory.QUEUE_NUMBER, IsActive=true } };
