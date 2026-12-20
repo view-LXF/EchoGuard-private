@@ -30,13 +30,16 @@ object QueueGuard {
         }
 
     /** Block an unambiguous call, including a bare number when a prefix was expected. */
-    fun conflict(text: String, task: WatchTask): Boolean = conflict(text, task, secondary = false)
+    fun conflict(text: String, task: WatchTask): Boolean = conflict(text, task, Evidence.PRIMARY)
+
+    private enum class Evidence { PRIMARY, SECONDARY, PAIRED_REVIEW }
 
     /** A secondary transcript can veto a different explicit customer, never resolve an ordinal. */
-    internal fun conflictingCustomer(text: String, task: WatchTask): Boolean =
-        conflict(text, task, secondary = true)
+    internal fun conflictingCustomer(text: String, task: WatchTask, paired: Boolean = false): Boolean =
+        conflict(text, task, if (paired) Evidence.PAIRED_REVIEW else Evidence.SECONDARY)
 
-    private fun conflict(text: String, task: WatchTask, secondary: Boolean): Boolean {
+    private fun conflict(text: String, task: WatchTask, evidence: Evidence): Boolean {
+        val secondary = evidence != Evidence.PRIMARY
         val code = key(task) ?: return false
         // Substituted homophones may support a review, but cannot establish a competing call.
         if (text.isBlank()) return false
@@ -52,7 +55,11 @@ object QueueGuard {
             val number = hit.groupValues[2]
             val parsed = QueueNumberMatcher.parseChineseNumber(number) ?: return@any false
             if (secondary) {
-                if (prefix in setOf("第", "地", "的") || parsed.length !in 2..5) return@any false
+                if (prefix == "第" || prefix == "地" || prefix == "的" || parsed.length !in 2..5) return@any false
+                // An omitted letter is inconclusive when both fixed readings agree.
+                // This can retain a manual review only. The primary veto still runs.
+                if (evidence == Evidence.PAIRED_REVIEW && prefix.isEmpty() &&
+                    code.first().isLetter() && parsed == code.drop(1)) return@any false
                 val tail = normalized.substring(hit.groups[2]!!.range.last + 1)
                 if (!QueueNumberMatcher.isCustomerTail(tail)) return@any false
             }

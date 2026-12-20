@@ -35,6 +35,19 @@ class QueueGuardTest {
         assertFalse(QueueGuard.conflict("请到二号窗口", a))
     }
 
+    @Test fun aMissingSecondaryLetterCannotOverrideTwoMatchingReadingsOrAuthorizeAnAutoHit() {
+        val fixed = "请A38号顾客"
+        val bare = "请38号顾客"
+        val input = QueueObservation("请没听清号顾客", bare, "", "", emptyList(), emptyList(), fixed, fixed)
+        fun decide(case: QueueObservation) = QueueComparison.decide(case, "A38", true)
+        assertEquals(QueueVerdict(QueueDecision.REVIEW, "queue_pair", false), decide(input))
+        assertEquals(QueueDecision.MISS, decide(input.copy(primary = bare)).decision)
+        for (conflict in listOf("请B38号顾客", "请比三十八号顾客", "请39号顾客", "请038号顾客")) {
+            assertEquals(conflict, QueueDecision.MISS, decide(input.copy(dialect = conflict)).decision)
+            assertEquals(conflict, QueueDecision.MISS, decide(input.copy(clean = conflict)).decision)
+        }
+    }
+
     @Test fun onlyExplicitSecondaryCustomersBlockIndependentConfirmation() {
         for (text in listOf("请第三十八号顾客", "请第三三十八号顾客", "请到38号窗口",
             "请B38号取餐窗口", "请B38号顾客和A38号顾客")) {

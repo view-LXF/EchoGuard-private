@@ -72,12 +72,13 @@ object NoiseReviewPipeline {
         if (QueueDelivery.repeatedLocation(primary, task) || QueueDelivery.repeatedLocation(dialectText, task) ||
             QueueDelivery.repeatedLocation(result.reviewedText, task))
             return result.copy(match = null, path = "location")
-        if (protectBare && (QueueGuard.conflictingCustomer(dialectText, task) ||
-                (cleaned != result.reviewedText && QueueGuard.conflictingCustomer(cleaned, task))))
+        val paired = result.path == "queue_pair"
+        if (protectBare && (QueueGuard.conflictingCustomer(dialectText, task, paired) ||
+                (cleaned != result.reviewedText && QueueGuard.conflictingCustomer(cleaned, task, paired))))
             return result.copy(match = null, path = "contradiction")
         if (protectBare && QueueDelivery.blocksBareReview(task, result.reviewedText, primary, dialectText,
                 if (cleaned == result.reviewedText) "" else cleaned,
-                fixedPair = result.path == "queue_pair"))
+                fixedPair = paired))
             return result.copy(match = null, path = "incomplete")
         if (protectBare && result.path == "consensus") {
             // This is a veto on an already selected pair. Rejecting a candidate
