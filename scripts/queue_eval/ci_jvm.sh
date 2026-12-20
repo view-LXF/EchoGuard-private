@@ -59,23 +59,28 @@ done
 java -Dfile.encoding=UTF-8 -cp "$compiler" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
     -no-stdlib -no-reflect -jvm-target 17 -cp "$cp" -d "$scratch/rejected/debugUnitTest" "${prior[@]}"
 python3 -B -X utf8 scripts/queue_eval/turn_regression.py "$scratch/rejected"
-python3 -B -X utf8 scripts/queue_eval/verify_all.py --kotlin
-# Keep the archived and live parsers in different classpaths. No recognizer is loaded.
-baseline=8000abe5d9b2cb2b309928a49eed54bfe23f27aa
-grid=("$scratch/Immutable.kt" "$test/TicketMatrix.kt")
-mkdir "$scratch/grid"
-for file in "${sources[@]}"; do
-    case "$file" in
-        app/src/main/*)
-            dest="$scratch/grid/${file##*/}"
-            git show "$baseline:$file" > "$dest"
-            grid+=("$dest")
-            ;;
-    esac
-done
-java -Dfile.encoding=UTF-8 -cp "$compiler" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
-    -no-stdlib -no-reflect -jvm-target 17 -cp "$cp" -d "$scratch/grid/out" "${grid[@]}"
+# Compile the last accepted and rejected revisions independently. Both get
+# exactly the same transcript IDs and targets as the current production path.
+compile_comparison() {
+    local revision=$1 target=$2 file dest
+    local units=("$scratch/Immutable.kt" "$test/TicketMatrix.kt")
+    mkdir "$target"
+    for file in "${sources[@]}"; do
+        case "$file" in
+            app/src/main/*|*/ReviewReplay.kt)
+                dest="$target/${file##*/}"
+                git show "$revision:$file" > "$dest"
+                units+=("$dest")
+                ;;
+        esac
+    done
+    java -Dfile.encoding=UTF-8 -cp "$compiler" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler \
+        -no-stdlib -no-reflect -jvm-target 17 -cp "$cp" -d "$target/debugUnitTest" "${units[@]}"
+}
+compile_comparison 8000abe5d9b2cb2b309928a49eed54bfe23f27aa "$scratch/8000abe"
+compile_comparison ffaf39696612e092f2e2dd3b80bc5dc8ddd8aa58 "$scratch/ffaf396"
 python3 -B scripts/queue_eval/ticket_matrix.py android-8000abe \
-    java -cp "$scratch/grid/out:$cp" com.echoguard.app.TicketMatrix
+    java -cp "$scratch/8000abe/debugUnitTest:$cp" com.echoguard.app.TicketMatrix
 python3 -B scripts/queue_eval/ticket_matrix.py android-current \
     java -cp "$out:$cp" com.echoguard.app.TicketMatrix
+QUEUE_COMPARISONS="$scratch" python3 -B -X utf8 scripts/queue_eval/verify_all.py --kotlin

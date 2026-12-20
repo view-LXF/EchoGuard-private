@@ -6,6 +6,8 @@ is invoked. Each pair gets its own target. The unit is not a new recording.
 from collections import Counter
 import hashlib
 import json
+import os
+from pathlib import Path
 
 import counter_check as study
 import delivery
@@ -25,13 +27,39 @@ def describe(label, pairs, arm):
           'changes', {a + '>' + b: n for (a, b), n in sorted(values.items()) if a != b})
 
 
+def fingerprint(rows):
+    return hashlib.sha256(json.dumps(rows, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+ACCEPTED = '46da6b4a97c8fbaad9e0be784fb73f04452499c9cf9b41061850d69d7b1d99ec'
+REJECTED = 'e783215b8e4930241b64f494e828b75f5de72a442bc2c98abcda63e63ecb056c'
+
+
+def compare_versions(folder, group, assignments, current, history):
+    versions = []
+    for ref in history:
+        rows = study.calculate(study.DATA/group, group, folder/ref, assignments=assignments, live=True)['rows']
+        history[ref].extend(rows)
+        versions.append(rows)
+    for old, rejected, live in zip(*versions, current, strict=True):
+        check(key(old) == key(rejected) == key(live), 'Unpaired historic comparison')
+        for arm in ('text', 'audio'):
+            if old[arm] == rejected[arm] == live[arm]:
+                continue
+            print('Three-way', group, *key(old), arm, '8000abe', old[arm], 'ffaf396', rejected[arm], 'live', live[arm])
+
+
 def compare_matrix():
+    folder = os.environ.get('QUEUE_COMPARISONS')
+    history = {'8000abe': [], 'ffaf396': []}
     baseline = verify_matrix()
     pairs = []
     for group in study.SIZES:
         assignments = list(matrix(group))
         old = baseline[group]
         new = study.calculate(study.DATA/group, group, assignments=assignments, live=True)
+        if folder:
+            compare_versions(Path(folder), group, assignments, new['rows'], history)
         for arm in ('text', 'audio'):
             study.validate_decisions(new['rows'], arm)
         for before, after in zip(old['rows'], new['rows'], strict=True):
@@ -65,12 +93,17 @@ def compare_matrix():
     current = [after for _, after in pairs]
     # Freeze the exact 8000abe rows, not just the total numbers of errors. This
     # includes target, kind, decision, path and retry flag in both arms.
-    digest = hashlib.sha256(json.dumps(current, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    digest = fingerprint(current)
     print('Live matrix digest', digest)
     for before, after in pairs:
         if before['kind'] == 'letter_to_bare' and after['audio']['result'] == 'REVIEW':
             print('residual same-suffix review', before['id'], before['audio']['result'], after['audio']['path'])
-    check(digest == '46da6b4a97c8fbaad9e0be784fb73f04452499c9cf9b41061850d69d7b1d99ec',
+    if folder:
+        for name, expected in (('8000abe', ACCEPTED), ('ffaf396', REJECTED)):
+            rows = history[name]
+            print('Historical matrix', name, len(rows), fingerprint(rows))
+            check(len(rows) == 1460 and fingerprint(rows) == expected, 'Could not reproduce ' + name)
+    check(digest == ACCEPTED,
           'Mixed comparison differs from 8000abe. Inspect per-target decisions before accepting any change.')
 
 

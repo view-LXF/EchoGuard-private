@@ -64,8 +64,7 @@ object NoiseReviewPipeline {
     internal fun decide(primary: String, tasks: List<WatchTask>, now: Long, strictQueue: Boolean,
         dialectText: String, inputs: Inputs, letterReview: Boolean = false,
         deliveryRules: Boolean = true, protectBare: Boolean = true): NoiseReviewResult {
-        val result = evaluateViews(primary, tasks, now, strictQueue, dialectText, inputs, letterReview,
-            checkBoth = strictQueue && deliveryRules && protectBare)
+        val result = evaluateViews(primary, tasks, now, strictQueue, dialectText, inputs, letterReview)
         if (!strictQueue || !deliveryRules) return result
         val task = result.match?.task ?: return result
         if (QueueDelivery.repeatedLocation(primary, task) || QueueDelivery.repeatedLocation(dialectText, task) ||
@@ -74,11 +73,22 @@ object NoiseReviewPipeline {
         if (protectBare && QueueDelivery.blocksBareReview(task, result.reviewedText, primary, dialectText,
                 fixedPair = result.path == "queue_pair"))
             return result.copy(match = null, path = "incomplete")
+        if (protectBare && result.path == "consensus") {
+            // This is a veto on an already selected pair. Rejecting a candidate
+            // must not trigger a fresh, unrelated retry or resolve a task tie.
+            val verified = NoiseReviewPolicy.chooseConsensus(result.rawAlternatives, result.filteredAlternatives,
+                listOf(task), now) { text, target ->
+                QueueGuard.acceptsReview(primary, text, target) &&
+                    !QueueDelivery.repeatedLocation(text, target) &&
+                    !QueueDelivery.blocksBareReview(target, text, primary, dialectText)
+            }
+            if (verified == null) return result.copy(match = null, path = "incomplete")
+        }
         return result
     }
 
     private fun evaluateViews(primary: String, tasks: List<WatchTask>, now: Long, strictQueue: Boolean,
-        dialectText: String, inputs: Inputs, letterReview: Boolean, checkBoth: Boolean): NoiseReviewResult {
+        dialectText: String, inputs: Inputs, letterReview: Boolean): NoiseReviewResult {
         val reviewed = inputs.cleanedText()
         val ordinary = NoiseReviewPolicy.choose(primary, reviewed, tasks, now)
             ?.takeIf { !strictQueue || QueueGuard.acceptsReview(primary, reviewed, it.task) }
@@ -87,14 +97,7 @@ object NoiseReviewPipeline {
         val filteredCandidates = if (NoiseReviewPolicy.hasConsensusCandidate(rawCandidates, tasks, now))
             inputs.cleanCandidates() else emptyList()
         if (filteredCandidates.isNotEmpty()) {
-            // The resulting snippet only contains the first view. Check the second
-            // before reducing the pair, including a retraction or a window caption.
-            val valid: ((String, WatchTask) -> Boolean)? = if (!checkBoth) null else { text, task ->
-                QueueGuard.acceptsReview(primary, text, task) &&
-                    !QueueDelivery.repeatedLocation(text, task) &&
-                    !QueueDelivery.blocksBareReview(task, text, primary, dialectText)
-            }
-            val match = NoiseReviewPolicy.chooseConsensus(rawCandidates, filteredCandidates, tasks, now, valid)
+            val match = NoiseReviewPolicy.chooseConsensus(rawCandidates, filteredCandidates, tasks, now)
                 ?.takeIf { !strictQueue || QueueGuard.acceptsReview(primary, it.matchedSnippet, it.task) }
             if (match != null) return NoiseReviewResult(match, match.matchedSnippet, "consensus", rawCandidates, filteredCandidates)
         }
