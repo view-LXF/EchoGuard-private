@@ -8,7 +8,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.echoguard.app"
+        applicationId = "com.echoguard.app.lab"
         minSdk = 26
         targetSdk = 35
         versionCode = 11
@@ -58,8 +58,8 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "x86_64")
-            isUniversalApk = true
+            include("arm64-v8a")
+            isUniversalApk = false
         }
     }
 
