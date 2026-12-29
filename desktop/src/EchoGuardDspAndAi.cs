@@ -1322,8 +1322,7 @@ namespace EchoGuardDesktop
             List<Candidate> list = new List<Candidate>();
             if (string.IsNullOrWhiteSpace(rawText)) return list;
             // Normalize only the code alphabet. Do not change the text shown in the OCR preview.
-            char[] chars = rawText.Replace("\r\n","\n").Replace('：',':')
-                .Replace('\u3000',' ').Replace('\u00a0',' ').ToCharArray();
+            char[] chars = rawText.Replace("\r\n","\n").Replace('：',':').ToCharArray();
             for (int i=0; i<chars.Length; ++i) {
                 char c=chars[i];
                 if ((c>='０' && c<='９') || (c>='Ａ' && c<='Ｚ') || (c>='ａ' && c<='ｚ'))

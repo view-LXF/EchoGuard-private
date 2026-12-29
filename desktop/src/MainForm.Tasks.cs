@@ -10,8 +10,7 @@ namespace EchoGuardDesktop
 {
     internal static class DesktopTasks
     {
-        internal static void Save(List<WatchTask> tasks, string id, string keyword, TaskCategory category, int ttl, long now,
-            bool keepDeadline = false)
+        internal static void Save(List<WatchTask> tasks, string id, string keyword, TaskCategory category, int ttl, long now)
         {
             keyword = (keyword ?? "").Trim();
             if (keyword.Length == 0 || keyword.Length > 40) throw new ArgumentException("监听词应为1到40个字符");
@@ -21,17 +20,15 @@ namespace EchoGuardDesktop
             bool editing = !string.IsNullOrEmpty(id);
             var edited = editing ? tasks.Find(t => t.Id == id && !t.IsExpired(now)) : null;
             if (editing && edited == null) throw new InvalidOperationException("原任务已结束，请重新添加监听词");
-            var proposed = new WatchTask { Keyword = keyword, Category = category };
-            Predicate<WatchTask> same = t => string.Equals(t.Keyword, keyword, StringComparison.OrdinalIgnoreCase)
-                || QueueNumberMatcher.SameTicket(t, proposed);
-            var duplicate = tasks.Find(t => t != edited && !t.IsExpired(now) && same(t));
+            var duplicate = tasks.Find(t => t != edited && !t.IsExpired(now) &&
+                string.Equals(t.Keyword, keyword, StringComparison.OrdinalIgnoreCase));
             if (editing && duplicate != null) throw new InvalidOperationException("已有相同监听词，原任务未修改");
 
             // 改号或换类别时隔离旧提醒、反馈与冷却。单纯续期保留已有校准。
             var previous = edited ?? duplicate;
             var task = previous;
             if (previous == null || previous.Category != category ||
-                !same(previous)) {
+                !string.Equals(previous.Keyword, keyword, StringComparison.OrdinalIgnoreCase)) {
                 task = new WatchTask { Id = Guid.NewGuid().ToString("N"), CreatedAtMs = now };
                 if (previous == null) tasks.Insert(0, task);
                 else tasks[tasks.IndexOf(previous)] = task;
@@ -39,10 +36,8 @@ namespace EchoGuardDesktop
             task.Keyword = keyword;
             task.Category = category;
             task.IsActive = !editing || edited.IsActive;
-            task.ExpiresAtMs = category == TaskCategory.PERSONAL_NAME ? (long?)null
-                : keepDeadline && edited != null && edited.ExpiresAtMs.HasValue ? edited.ExpiresAtMs
-                : now + ttl * 60000L;
-            tasks.RemoveAll(t => t.IsExpired(now) && same(t));
+            task.ExpiresAtMs = category == TaskCategory.PERSONAL_NAME ? (long?)null : now + ttl * 60000L;
+            tasks.RemoveAll(t => t.IsExpired(now) && string.Equals(t.Keyword, keyword, StringComparison.OrdinalIgnoreCase));
         }
 
         internal static bool PruneSnapshot(AlertEvent alert, List<WatchTask> tasks, string liveSource,
@@ -60,70 +55,6 @@ namespace EchoGuardDesktop
             return tasks.Find(t => t.Id == id && t.IsActive && !t.IsExpired(now) &&
                 string.Equals(t.Keyword, keyword, StringComparison.OrdinalIgnoreCase) &&
                 (!category.HasValue || t.Category == category.Value));
-        }
-    }
-
-    // Identity is per uninterrupted set of active targets. Restoring the same
-    // task after a pause must not make frames from before the pause current.
-    internal sealed class SpeechWindow
-    {
-        readonly List<WatchTask> active;
-        readonly long start;
-
-        internal static List<WatchTask> Snapshot(List<WatchTask> tasks, long now)
-        {
-            var result = new List<WatchTask>();
-            foreach (var task in tasks) {
-                if (!task.IsActive || task.IsExpired(now)) continue;
-                result.Add(new WatchTask {
-                    Id = task.Id, Keyword = task.Keyword, Category = task.Category, IsActive = true,
-                    CreatedAtMs = task.CreatedAtMs, ExpiresAtMs = task.ExpiresAtMs, HighThreshold = task.HighThreshold,
-                    FuzzyThreshold = task.FuzzyThreshold, ManualReviewOnly = task.ManualReviewOnly
-                });
-            }
-            return result;
-        }
-
-        internal SpeechWindow(List<WatchTask> tasks, long now, long position)
-        {
-            active = Snapshot(tasks, now);
-            start = position;
-        }
-
-        internal SpeechWindow AfterEdit(List<WatchTask> tasks, long now, long position)
-        {
-            var next = new SpeechWindow(tasks, now, position);
-            if (active.Count != next.active.Count) return next;
-            foreach (var a in active) {
-                if (!next.active.Exists(b => a.Id == b.Id && a.Category == b.Category &&
-                    String.Equals(a.Keyword, b.Keyword, StringComparison.OrdinalIgnoreCase) &&
-                    a.ManualReviewOnly == b.ManualReviewOnly && a.HighThreshold == b.HighThreshold &&
-                    a.FuzzyThreshold == b.FuzzyThreshold)) return next;
-            }
-            return this;
-        }
-
-        internal bool ContainsEnd(long end, long written)
-        {
-            return end > start && end <= written && written - end < CircularAudioBuffer.CapacitySamples;
-        }
-
-        internal short[] Read(CircularAudioBuffer audio, long from, long end)
-        {
-            long first = Math.Max(start, from);
-            var samples = audio.ReadRange(first, end);
-            if (samples.Length == end - first) return samples;
-            // The ring wrapped ahead of inference. Never attach a different fragment.
-            Array.Clear(samples, 0, samples.Length);
-            return new short[0];
-        }
-
-        internal bool ClaimReview(SpeechWindow captured, List<WatchTask> tasks, WatchTask target,
-            long now, SpeechEventTracker tracker, long end)
-        {
-            return captured == this &&
-                DesktopTasks.FindActive(tasks, target.Id, target.Keyword, now, target.Category) != null &&
-                tracker.ClaimSupplementary(target.Id, end);
         }
     }
 
@@ -197,38 +128,19 @@ namespace EchoGuardDesktop
             _ocrText=trimmed.Substring(0,Math.Min(trimmed.Length,8000));
             _ocrCandidates=HotwordSemanticParser.Parse(_ocrText);PushFullState(false);
         }
-        // UI task mutations hold _tasks. Capture takes only _audioBuffer.
-        void ChangeTasks(Action change)
-        {
-            lock (_tasks) {
-                change();
-                lock (_audioBuffer) {
-                    var next = _speechWindow.AfterEdit(_tasks, NowMs(), _audioBuffer.SamplePosition);
-                    if (next == _speechWindow) return;
-                    _speechWindow = next;
-                    _livePartial = "";
-                    Interlocked.Increment(ref _noiseReviewGeneration);
-                    Interlocked.Exchange(ref _lastNoiseReviewMs, 0);
-                }
-                _reviewQueue.ClearWaiting();
-            }
-            CancelInstantWake();
-            PushTelemetry();
-        }
-
-        void AddTask(string keyword,string category,int ttl,string id,bool keepDeadline=false) {
+        void AddTask(string keyword,string category,int ttl,string id) {
             TaskCategory cat;if(!Enum.TryParse(category,true,out cat))cat=TaskCategory.QUEUE_NUMBER;
-            ChangeTasks(delegate { DesktopTasks.Save(_tasks,id,keyword,cat,ttl,NowMs(),keepDeadline); });
+            lock(_tasks) DesktopTasks.Save(_tasks,id,keyword,cat,ttl,NowMs());
             SaveSettings();PushFullState(false);
         }
         void Feedback(string id,bool accurate) {
             var alert=_events.Find(x=>x.Id==id);
             if(alert==null || !string.IsNullOrEmpty(alert.FeedbackGiven))return;
             alert.FeedbackGiven=accurate?"已确认":"已标记误报";
-            if(!accurate) ChangeTasks(delegate {
+            if(!accurate)lock(_tasks){
                 var task=DesktopTasks.FindActive(_tasks,alert.MatchedTaskId,alert.Keyword,NowMs());
                 if(task!=null){task.HighThreshold=Math.Min(.98f,task.HighThreshold+.05f);task.ManualReviewOnly=true;}
-            });
+            }
             SaveSettings();PushFullState(false);
         }
         void ApplySuggestedChange(string id) {
@@ -236,14 +148,14 @@ namespace EchoGuardDesktop
             if(alert==null || !string.IsNullOrEmpty(alert.FeedbackGiven) || string.IsNullOrWhiteSpace(alert.SuggestedNextKeyword))return;
             string nextKw=alert.SuggestedNextKeyword.Trim();
             TaskCategory nextCat=alert.SuggestedNextCategory;
-            ChangeTasks(delegate {
+            lock(_tasks) {
                 long now=NowMs();
                 var oldTask=DesktopTasks.FindActive(_tasks,alert.MatchedTaskId,alert.Keyword,now);
                 if(oldTask==null)throw new InvalidOperationException("原任务已暂停、变更或结束，无法改绑");
                 DesktopTasks.Save(_tasks,"",nextKw,nextCat,WatchTask.DefaultTtlMinutes(nextCat)??180,now);
                 bool samePlace=(alert.Keyword.EndsWith("检票口") && nextKw.EndsWith("检票口")) || (alert.Keyword.EndsWith("登机口") && nextKw.EndsWith("登机口"));
                 if(samePlace) oldTask.IsActive=false;
-            });
+            }
             alert.FeedbackGiven="已切换监听【"+nextKw+"】";
             SaveSettings();PushFullState(false);
         }
@@ -290,8 +202,7 @@ namespace EchoGuardDesktop
             }
             _lastMaintenance=elapsed;
             bool changed=false;
-            if (_tasks.Exists(x => x.IsExpired(now)))
-                ChangeTasks(delegate { changed = _tasks.RemoveAll(x => x.IsExpired(now)) > 0; });
+            lock(_tasks){changed=_tasks.RemoveAll(x=>x.IsExpired(now))>0;}
             if(changed)SaveSettings();
             int subRemoved=_subtitles.RemoveAll(x=>now-x.Timestamp>15000);
             string curWearIp=_syncBus.ConnectedWearIp;
@@ -306,7 +217,7 @@ namespace EchoGuardDesktop
             PostJson(new{type="TELEMETRY",isMonitoring=_isMonitoring,bars=_audioBuffer.RecentWaveformPeaks(36),
                 bufSec=_audioBuffer.BufferedSeconds(),rmsDb=_isMonitoring?(float?)_vadGate.CurrentRmsDb:null,sleepPct=_vadGate.SleepRatioPercent,
                 modelMsg=_modelStatus,ready=_ready,dialectReady=_dialectReady,partial=_livePartial,dropped=Interlocked.Read(ref _dropped),
-                serverNow=NowMs(),serverMonoMs=MonotonicMs(),duckStatus=_duckStatus,playingEventId=_playbackId.Length>0?_playingEventId:""});
+                serverNow=NowMs(),serverMonoMs=MonotonicMs(),playingEventId=_playbackId.Length>0?_playingEventId:""});
         }
         void PushFullState(bool showBanner) {
             long nowMs=NowMs(), elapsed=MonotonicMs();
@@ -314,13 +225,13 @@ namespace EchoGuardDesktop
             if(!_uiReady)return;
             var taskViews=new List<object>();lock(_tasks)foreach(var task in _tasks)
                 taskViews.Add(new{id=task.Id,keyword=task.Keyword,category=task.Category.ToString(),catLabel=WatchTask.CategoryLabel(task.Category),
-                    active=task.IsActive,expiresAtMs=task.ExpiresAtMs,minutes=task.RemainingMinutes(nowMs),highTh=task.HighThreshold,manualReview=task.ManualReviewOnly});
+                    active=task.IsActive,minutes=task.RemainingMinutes(nowMs),highTh=task.HighThreshold,manualReview=task.ManualReviewOnly});
             var eventViews=new List<object>();foreach(var alert in _events) {
                 var snap=(alert.EnhancedPcm!=null&&alert.EnhancedPcm.Length>0)?alert.EnhancedPcm:alert.RawPcm;
                 double dur=alert.RawPcm!=null&&alert.RawPcm.Length>0?Math.Round(alert.RawPcm.Length/16000.0,1):0.0;
                 eventViews.Add(new{id=alert.Id,title=alert.Title,transcript=alert.Transcript,
                     level=alert.Level.ToString(),prov=alert.Provenance,feedback=alert.FeedbackGiven,cached=alert.HasAudio,
-                    bannerUntilMs=alert.CreatedMonoMs+12000,expiresMonoMs=alert.CreatedMonoMs+AlertEvent.AudioLifetimeMs,
+                    expiresMonoMs=alert.CreatedMonoMs+AlertEvent.AudioLifetimeMs,
                     timestamp=alert.TimestampMs,processing=alert.ProcessingLabel,suggestedKw=alert.SuggestedNextKeyword??"",
                     durSec=dur,env=ComputeEnvelope(snap,20)});
             }

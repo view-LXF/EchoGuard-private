@@ -33,6 +33,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -69,6 +70,7 @@ import com.echoguard.app.ui.components.Motif
 import com.echoguard.app.ui.components.echoCardShape
 import com.echoguard.app.ui.components.echoControlShape
 import com.echoguard.app.ui.components.echoFieldShape
+import com.echoguard.app.ui.components.echoSwitchColors
 import com.echoguard.app.ui.theme.EchoTheme
 import com.echoguard.shared.PairingQrCodec
 import java.util.Locale
@@ -423,22 +425,24 @@ fun WearSpatialScreen(
                 EchoInsetDivider(startIndent = 0.dp, endIndent = 0.dp)
 
                 Row(
-                    modifier = Modifier.fillMaxWidth().toggleable(
-                        value = state.sensorTelemetry.manualPocketSimulation,
-                        role = Role.Switch,
-                        onValueChange = {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onTogglePocketSim(it)
-                        }
-                    ).padding(vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("模拟进兜遮挡", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = c.textPrimary)
                         Text("用于测试 200Hz 高通滤除衣物摩擦声", fontSize = 12.sp, color = c.textMuted)
                     }
-                    EchoSwitchMark(state.sensorTelemetry.manualPocketSimulation)
+                    Switch(
+                        checked = state.sensorTelemetry.manualPocketSimulation,
+                        onCheckedChange = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onTogglePocketSim(it)
+                        },
+                        colors = echoSwitchColors()
+                    )
                 }
 
                 EchoInsetDivider(startIndent = 0.dp, endIndent = 0.dp)

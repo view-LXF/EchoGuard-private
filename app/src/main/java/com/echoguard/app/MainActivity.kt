@@ -536,7 +536,7 @@ private fun EchoGuardRootScreen(
                     onReplayEnhanced = { id -> viewModel.replayEventAudio(id, useEnhanced = true) },
                     onOpen = { selectedTab = NavTab.ALERTS.ordinal },
                     onApplySuggestedChange = requestChange,
-                    onDismiss = viewModel::dismissCapsule,
+                    onDismiss = { viewModel.dismissCapsule() },
                     activePlaybackTag = uiState.activePlaybackTag
                 )
 
@@ -598,18 +598,15 @@ private fun EchoGuardRootScreen(
                                     onGalleryOcrClick = { galleryPickerLauncher.launch("image/*") },
                                     onDismissOcrResult = { viewModel.clearPendingOcr() },
                                     onAddTask = viewModel::addTask,
-                                    onUpdateTask = { source, kw, cat, ttl, keepDeadline ->
-                                        if (!viewModel.updateTask(source, kw, cat, ttl, keepDeadline)) {
-                                            scope.launch { snackbarHostState.showSnackbar("监听词已变更或结束，请重新打开后修改") }
-                                        }
+                                    onUpdateTask = { id, kw, cat, ttl ->
+                                        viewModel.updateTask(id, kw, cat, ttl)
                                     },
                                     onToggleTask = { id -> viewModel.toggleTask(id) },
                                     onSelectMode = viewModel::selectMonitoringMode,
                                     onReplayEvent = { viewModel.replayEventAudio(it, useEnhanced = true) },
-                                    onRemoveTasks = remove@{ requested ->
-                                        val removed = viewModel.removeTasks(requested)
-                                        if (removed.isEmpty()) return@remove
+                                    onRemoveTasks = { removed ->
                                         val ids = removed.map { it.id }.toSet()
+                                        viewModel.removeTasks(ids)
                                         val message = if (removed.size == 1) "已结束「${removed.first().keyword}」"
                                             else "已清空 ${removed.size} 个监听词"
                                         val ambientOnly = uiState.isMonitoring && listeningTargets(

@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.sp
 import com.echoguard.app.core.domain.ExtractedTaskCandidate
 import com.echoguard.app.core.domain.HotwordSemanticParser
 import com.echoguard.app.core.domain.TaskCategory
-import com.echoguard.app.core.domain.sameKeywordAs
 import com.echoguard.app.core.domain.WatchTask
 import com.echoguard.app.state.EchoGuardRepository
 import com.echoguard.app.ui.components.EchoIcon
@@ -119,8 +118,6 @@ internal fun TaskComposer(
     inline: Boolean = false,
     focusOnOpen: Boolean = false,
     onRequestStart: () -> Unit,
-    timeEdited: Boolean = false,
-    onDurationEdited: () -> Unit = {},
     onSaveAndContinue: ((String, TaskCategory, Int?) -> Unit)? = null,
     onSave: (String, TaskCategory, Int?) -> Unit
 ) {
@@ -162,7 +159,7 @@ internal fun TaskComposer(
     val word = draft.word
     val valid = draft.valid
     val allowed = state.scenarioControl.allows(category)
-    val duplicate = state.tasks.any { it.id != initial?.id && !it.isExpired() && it.sameKeywordAs(word, category) }
+    val duplicate = state.tasks.any { it.id != initial?.id && it.keyword.equals(word, true) }
     val start = initial == null && !state.isMonitoring && state.areModelsReady && allowed
     fun submit(primary: Boolean = false) {
         val current = currentDraft()
@@ -256,13 +253,6 @@ internal fun TaskComposer(
         if (draft.permanent) {
             Text("姓名会一直保留，直到手动结束。", fontSize = 14.sp, color = c.textSecondary)
         } else {
-            val keptDeadline = initial?.expiresAtMs?.takeUnless { timeEdited }
-            if (keptDeadline != null) {
-                Text("按原计划 ${formatDeadline(keptDeadline)}。选择新时长后，从保存时重新计时。",
-                    fontSize = 14.sp, color = c.textSecondary)
-            } else if (initial != null) {
-                Text("从保存时开始计时。", fontSize = 14.sp, color = c.textSecondary)
-            }
             val presets = category.quickDurations()
             val other = customTime || ttl !in presets
             BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -272,14 +262,13 @@ internal fun TaskComposer(
                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             group.forEach { preset ->
                                 val more = preset == 0
-                                val selectedTime = keptDeadline == null && (if (more) other else !other && preset == ttl)
+                                val selectedTime = if (more) other else !other && preset == ttl
                                 Box(Modifier.weight(1f)) {
                                     Surface(
                                         selected = selectedTime, shape = fieldShape,
                                         onClick = {
                                             if (more) showMenu = true
                                             else {
-                                                onDurationEdited()
                                                 minutes = preset.toString()
                                                 customTime = false
                                             }
@@ -291,7 +280,7 @@ internal fun TaskComposer(
                                         val label = when {
                                             !more -> "$preset 分钟"
                                             customTime -> "自定义"
-                                            other && ttl != null && keptDeadline == null -> "$ttl 分钟"
+                                            other && ttl != null -> "$ttl 分钟"
                                             else -> "更多"
                                         }
                                         Box(contentAlignment = Alignment.Center) {
@@ -303,7 +292,6 @@ internal fun TaskComposer(
                                     if (more) DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                                         (listOf(15, 30, 60, 120, 180) - presets.toSet()).forEach { value ->
                                             DropdownMenuItem(text = { Text("$value 分钟") }, onClick = {
-                                                onDurationEdited()
                                                 minutes = value.toString()
                                                 customTime = false
                                                 showMenu = false
@@ -321,11 +309,7 @@ internal fun TaskComposer(
                 }
             }
             if (customTime) OutlinedTextField(
-                value = minutes, onValueChange = {
-                    val next = it.filter(Char::isDigit).take(4)
-                    if (next != minutes) onDurationEdited()
-                    minutes = next
-                },
+                value = minutes, onValueChange = { minutes = it.filter(Char::isDigit).take(4) },
                 label = { Text("分钟数（1–1440）") }, isError = ttl == null, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }), modifier = Modifier.fillMaxWidth(),

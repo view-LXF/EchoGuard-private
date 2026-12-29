@@ -35,43 +35,6 @@ class QueueGuardTest {
         assertFalse(QueueGuard.conflict("请到二号窗口", a))
     }
 
-    @Test fun aMissingSecondaryLetterCannotOverrideTwoMatchingReadingsOrAuthorizeAnAutoHit() {
-        val fixed = "请A38号顾客"
-        val bare = "请38号顾客"
-        val input = QueueObservation("请没听清号顾客", bare, "", "", emptyList(), emptyList(), fixed, fixed)
-        fun decide(case: QueueObservation) = QueueComparison.decide(case, "A38", true)
-        assertEquals(QueueVerdict(QueueDecision.REVIEW, "queue_pair", false), decide(input))
-        assertEquals(QueueDecision.MISS, decide(input.copy(primary = bare)).decision)
-        for (conflict in listOf("请B38号顾客", "请比三十八号顾客", "请39号顾客", "请038号顾客")) {
-            assertEquals(conflict, QueueDecision.MISS, decide(input.copy(dialect = conflict)).decision)
-            assertEquals(conflict, QueueDecision.MISS, decide(input.copy(clean = conflict)).decision)
-        }
-    }
-
-    @Test fun onlyExplicitSecondaryCustomersBlockIndependentConfirmation() {
-        for (text in listOf("请第三十八号顾客", "请第三三十八号顾客", "请到38号窗口",
-            "请B38号取餐窗口", "请B38号顾客和A38号顾客")) {
-            assertFalse(text, QueueGuard.conflictingCustomer(text, a))
-        }
-        for (text in listOf("请38号顾客", "请B38号取药", "请比三十八号顾客", "请Ｂ３８号顾客"))
-            assertTrue(text, QueueGuard.conflictingCustomer(text, a))
-        assertTrue(QueueGuard.conflict("请第三十八号顾客", a))
-    }
-
-    @Test fun supplementaryRoutesRespectConflictingTopTranscripts() {
-        val yes = "请A38号顾客"
-        val no = "请B38号顾客"
-        val input = QueueObservation("听不清", "请比三十八号顾客", "", yes, emptyList(), emptyList(), "", "")
-        for (case in listOf(input, input.copy(dialect = "请B38号取餐"),
-            input.copy(dialect = "", clean = no, rawCandidates = listOf(yes), cleanCandidates = listOf(yes)),
-            input.copy(primary = "请没听清号顾客", dialect = "", clean = no, fixed = yes, fixedClean = yes))) {
-            assertEquals(case.toString(), QueueDecision.MISS, QueueComparison.decide(case, "A38", true).decision)
-        }
-        for (benign in listOf("", "请到二号窗口")) {
-            assertEquals(QueueDecision.REVIEW, QueueComparison.decide(input.copy(dialect = benign), "A38", true).decision)
-        }
-    }
-
     @Test fun twoModelsMustAgreeOnDigitsAndConstrainTheLetter() {
         val h = a.copy(keyword = "H71")
         val main = "请爱去七十一号顾客"

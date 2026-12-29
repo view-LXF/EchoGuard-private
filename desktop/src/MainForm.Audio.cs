@@ -6,20 +6,6 @@ using System.Threading;
 
 namespace EchoGuardDesktop
 {
-    // Called only on the UI thread. Enhancement may finish out of order.
-    internal sealed class ReplayRequests
-    {
-        object current;
-        internal object Begin() { return current = new object(); }
-        internal void Cancel() { current = null; }
-        internal bool Take(object ticket)
-        {
-            if (ticket == null || ticket != current) return false;
-            current = null;
-            return true;
-        }
-    }
-
     internal sealed partial class MainForm
     {
         void ToggleMonitoring()
@@ -35,86 +21,59 @@ namespace EchoGuardDesktop
             }
             PushFullState(false);
         }
-        bool Current(CaptureFrame frame)
-        {
-            return !_closing && _isMonitoring && frame.Window == _speechWindow &&
-                frame.Session == Interlocked.Read(ref _session) &&
-                frame.Window.ContainsEnd(frame.End, _audioBuffer.SamplePosition);
-        }
-
-        void SetPartial(CaptureFrame frame, string text)
-        {
-            lock (_audioBuffer) if (Current(frame)) _livePartial = text;
-        }
         void OnMicPcmCaptured(short[] pcm,int count,long monitorToken)
         {
-            var window = _speechWindow;
-            long session = Interlocked.Read(ref _session);
-            long review = Interlocked.Read(ref _noiseReviewGeneration);
-            if (!_isMonitoring || count <= 0 || _closing || monitorToken != Interlocked.Read(ref _monitorToken)) return;
-            lock (_audioBuffer) {
-                if (!_isMonitoring || window != _speechWindow || session != Interlocked.Read(ref _session) ||
-                    monitorToken != Interlocked.Read(ref _monitorToken)) return;
-                var samples = new short[count];
-                Array.Copy(pcm, samples, count);
-                _audioBuffer.Write(samples, count);
-                var frame = new CaptureFrame { Samples = samples, End = _audioBuffer.SamplePosition,
-                    Session = session, Window = window, ReviewGeneration = review };
-                if (!_frames.TryAdd(frame)) {
-                    CaptureFrame discarded;
-                    if (_frames.TryTake(out discarded)) {
-                        Array.Clear(discarded.Samples, 0, discarded.Samples.Length);
-                        Interlocked.Increment(ref _dropped);
-                    }
-                    if (!_frames.TryAdd(frame)) Array.Clear(samples, 0, samples.Length);
-                }
+            if(!_isMonitoring || count<=0 || _closing || monitorToken!=Interlocked.Read(ref _monitorToken)) return;
+            lock(_audioBuffer) {
+            if(!_isMonitoring || monitorToken!=Interlocked.Read(ref _monitorToken))return;
+            var samples=new short[count]; Array.Copy(pcm,samples,count);
+            long session=Interlocked.Read(ref _session);
+            _audioBuffer.Write(samples,count);
+            var frame=new CaptureFrame{Samples=samples,End=_audioBuffer.SamplePosition,Session=session};
+            if(!_frames.TryAdd(frame)) {
+                CaptureFrame discarded; _frames.TryTake(out discarded); Interlocked.Increment(ref _dropped); _frames.TryAdd(frame);
+            }
             }
         }
         void ProcessCapturedFrames()
         {
             long session=-1,lastEnd=0,utteranceStart=0; bool awake=false,utteranceHasVoice=false;string primary="";
-            SpeechWindow window = null;
-            foreach(var received in _frames.GetConsumingEnumerable()) {
-                var frame = received;
+            foreach(var frame in _frames.GetConsumingEnumerable()) {
+                if(_closing) break;
+                if(!_isMonitoring || frame.Session!=Interlocked.Read(ref _session)) continue;
                 try {
-                    if (_closing) break;
-                    if (!Current(frame)) continue;
-                    if(session!=frame.Session || window!=frame.Window || lastEnd!=0 && frame.End-frame.Samples.Length!=lastEnd) {
-                        _vosk.ResetRealtimeSession();
-                        if (session != frame.Session) _tracker.Reset(); else _tracker.ResetUtterance();
-                        window = frame.Window;
-                        _vadGate.Reset(); _farFieldBooster.Reset(); awake=false; session=frame.Session;
+                    if(session!=frame.Session || lastEnd!=0 && frame.End-frame.Samples.Length!=lastEnd) {
+                        _vosk.ResetRealtimeSession(); _tracker.Reset(); _vadGate.Reset(); _farFieldBooster.Reset(); awake=false; session=frame.Session;
                         utteranceStart=0;primary="";utteranceHasVoice=false;
                     }
                     lastEnd=frame.End;
-                    var samples=frame.Samples; // owned by the consumer, separate from the ring
+                    var samples=(short[])frame.Samples.Clone();
                     if(_isPocketMode)_highPass.ProcessInPlace(samples,samples.Length);
                     float farGain = _farFieldBoostEnabled ? _farFieldBooster.ProcessInPlace(samples, samples.Length) : 1.0f;
                     bool spike; bool wake=_vadGate.Evaluate(samples,samples.Length,frame.End*1000/16000,out spike);
                     bool final=false;
                     var tasks=SnapshotActiveTasks();
-                    if (!Current(frame)) continue;
                     _tracker.ReconcileTasks(tasks);
                     _tracker.NoteVoiceActivity(frame.End, _vadGate.IsEnergetic);
                     if(wake) {
                         if(!awake){utteranceStart=Math.Max(0,frame.End-4800);primary="";utteranceHasVoice=false;}
                         if(_vadGate.IsEnergetic)utteranceHasVoice=true;
-                        var input = awake ? samples : frame.Window.Read(_audioBuffer, frame.End-4800, frame.End);
-                        if (input.Length == 0 || !Current(frame)) { lastEnd = -1; continue; }
-                        if (!awake && _farFieldBoostEnabled) input = FarFieldAudioBooster.BoostWindow(input, farGain);
+                        var input = awake ? samples : (_farFieldBoostEnabled
+                            ? FarFieldAudioBooster.BoostWindow(_audioBuffer.ReadRange(frame.End-4800,frame.End), farGain)
+                            : _audioBuffer.ReadRange(frame.End-4800,frame.End));
                         PinyinFuzzyMatcher.MatchResult match;
                         string text=_vosk.ProcessRealtimeFrame(input,input.Length,tasks,out final,out match);
                         if(!string.IsNullOrEmpty(_vosk.PrimaryText) || final)primary=_vosk.PrimaryText;
-                        if (!Current(frame)) continue;
+                        if (frame.Session != Interlocked.Read(ref _session)) continue;
                         if (final || !string.IsNullOrEmpty(text)) _tracker.ReconcilePrimaryText(_vosk.PrimaryText, final);
-                        if (final) SetPartial(frame, "");
+                        if (final) _livePartial = "";
                         if(!string.IsNullOrEmpty(text)) {
                             if(_vosk.LastMatches!=null && _vosk.LastMatches.Count>0){foreach(var m in _vosk.LastMatches)_tracker.Offer(m,frame.End);}
                             var instantWakes=_tracker.PollInstantWake(frame.End);
                             foreach(var wakeMatch in instantWakes) {
-                                var wm=wakeMatch;
+                                var wm=wakeMatch; long wakeSession=frame.Session;
                                 Ui(delegate{
-                                    if(!Current(frame)) return;
+                                    if(!_isMonitoring || wakeSession!=Interlocked.Read(ref _session)) return;
                                     lock(_tasks){
                                         var current=DesktopTasks.FindActive(_tasks,wm.Task.Id,wm.Task.Keyword,NowMs(),wm.Task.Category);
                                         if(current==null || current.ManualReviewOnly)return;
@@ -123,9 +82,9 @@ namespace EchoGuardDesktop
                                 });
                             }
                             string pendingKw = final ? "" : _tracker.PeekPendingKeyword();
-                            if (!final) SetPartial(frame, string.IsNullOrEmpty(pendingKw) ? text : ("⚡ 已捕捉【" + pendingKw + "】· " + text));
-                            if(final) { var caption=text; Ui(delegate{
-                                if(Current(frame)){AddSubtitle(caption,LiveSource);PushFullState(false);}
+                            _livePartial = final ? "" : (string.IsNullOrEmpty(pendingKw) ? text : ("⚡ 已捕捉【" + pendingKw + "】· " + text));
+                            if(final) { var caption=text; long captionSession=frame.Session; Ui(delegate{
+                                if(captionSession==Interlocked.Read(ref _session)){AddSubtitle(caption,LiveSource);PushFullState(false);}
                             }); } else if(!string.IsNullOrEmpty(pendingKw)) {
                                 Ui(delegate{PushTelemetry();});
                             }
@@ -133,27 +92,24 @@ namespace EchoGuardDesktop
                     } else if(awake) {
                         PinyinFuzzyMatcher.MatchResult tailMatch;
                         string tailText=_vosk.FlushRealtimeSession(tasks,out tailMatch);
-                        if (!Current(frame)) continue;
+                        if (frame.Session != Interlocked.Read(ref _session)) continue;
                         primary = _vosk.PrimaryText;
                         _tracker.ReconcilePrimaryText(primary, true);
                         if(!string.IsNullOrEmpty(tailText)) {
                             if(_vosk.LastMatches!=null && _vosk.LastMatches.Count>0){foreach(var m in _vosk.LastMatches)_tracker.Offer(m,frame.End);}
                             utteranceHasVoice=true;
-                            var caption=tailText;
-                            Ui(delegate{if(Current(frame)){AddSubtitle(caption,LiveSource);PushFullState(false);}});
+                            var caption=tailText; long captionSession=frame.Session;
+                            Ui(delegate{if(captionSession==Interlocked.Read(ref _session)){AddSubtitle(caption,LiveSource);PushFullState(false);}});
                         }
-                        SetPartial(frame, ""); final=true;
+                        _livePartial=""; final=true;
                     }
                     awake=wake;
-                    List<SpeechEventTracker.Completed> completions;
-                    lock (_tasks) {
-                        if (!Current(frame)) continue;
-                        completions = _tracker.Advance(frame.End, _vadGate.IsEnergetic, final);
-                    }
+                    var completions=_tracker.Advance(frame.End,_vadGate.IsEnergetic,final);
                     foreach(var completed in completions) {
-                        var result=completed; var clip=frame.Window.Read(_audioBuffer,result.StartSample,result.EndSample);
+                        var result=completed; var clip=_audioBuffer.ReadRange(result.StartSample,result.EndSample);
                         float preGain=0f; short[] preEnhanced=clip.Length>0?SpectralVoiceEnhancer.Enhance(clip,out preGain):new short[0];
-                        Ui(delegate{if(Current(frame) && frame.Window.ContainsEnd(result.EndSample, _audioBuffer.SamplePosition))DispatchAlert(result.Match,clip,LiveSource,"",preEnhanced,preGain);else{Array.Clear(clip,0,clip.Length);Array.Clear(preEnhanced,0,preEnhanced.Length);}});
+                        long eventSession=frame.Session;
+                        Ui(delegate{if(_isMonitoring && eventSession==Interlocked.Read(ref _session))DispatchAlert(result.Match,clip,LiveSource,"",preEnhanced,preGain);else{Array.Clear(clip,0,clip.Length);Array.Clear(preEnhanced,0,preEnhanced.Length);}});
                     }
                     if(final){
                         var notified=_tracker.TakeUtteranceNotificationTaskIds();
@@ -165,7 +121,7 @@ namespace EchoGuardDesktop
                     ShowError("声音处理失败："+error.Message);
                     _vosk.ResetRealtimeSession(); _tracker.Reset(); awake=false; lastEnd=0;
                      primary=""; utteranceHasVoice=false;
-                } finally { Array.Clear(frame.Samples, 0, frame.Samples.Length); }
+                }
             }
         }
         void StartDemo(string[] names,string keyword)
@@ -243,19 +199,16 @@ namespace EchoGuardDesktop
                     string line=name+"：实际识别「"+(recognized.Length==0?"无文本输出":recognized)+"」，提醒 "+count+" 次";
                     Console.WriteLine(line); AppendLog(line);
                     string subtitle=recognized;
-                    if(subtitle.Length>0)Ui(delegate{
-                        if(demoGeneration!=Interlocked.Read(ref _demoGeneration))return;
-                        AddSubtitle(subtitle,"内置音频");PushFullState(false);
-                    });
+                    if(subtitle.Length>0)Ui(delegate{AddSubtitle(subtitle,"内置音频");PushFullState(false);});
                     ring.Clear();
                 }
             }
         }
-        bool DispatchAlert(PinyinFuzzyMatcher.MatchResult match,short[] raw,string provenance,string processing="",short[] preEnhanced=null,float preGain=0f)
+        void DispatchAlert(PinyinFuzzyMatcher.MatchResult match,short[] raw,string provenance,string processing="",short[] preEnhanced=null,float preGain=0f)
         {
             if(provenance==LiveSource) lock(_tasks) {
                 var current=DesktopTasks.FindActive(_tasks,match.Task.Id,match.Task.Keyword,NowMs(),match.Task.Category);
-                if(current==null){Array.Clear(raw,0,raw.Length);if(preEnhanced!=null)Array.Clear(preEnhanced,0,preEnhanced.Length);return false;}
+                if(current==null){Array.Clear(raw,0,raw.Length);if(preEnhanced!=null)Array.Clear(preEnhanced,0,preEnhanced.Length);return;}
                 if(current.ManualReviewOnly)match=new PinyinFuzzyMatcher.MatchResult{Task=match.Task,MatchedSnippet=match.MatchedSnippet,Confidence=Math.Min(.89f,match.Confidence),Level=MatchLevel.FUZZY_SUSPECT};
             }
             float noiseChange = preEnhanced!=null ? preGain : 0f;
@@ -269,7 +222,6 @@ namespace EchoGuardDesktop
                 Level=match.Level,Provenance=provenance,ProcessingLabel=processing,TimestampMs=NowMs(),CreatedMonoMs=MonotonicMs(),RawPcm=raw,EnhancedPcm=enhanced,SnrGainDb=noiseChange,
                 SuggestedNextKeyword=changeSuggestion!=null?changeSuggestion.Keyword:"",
                 SuggestedNextCategory=changeSuggestion!=null?changeSuggestion.Category:TaskCategory.STATION_GATE};
-            _pendingReplay.Cancel();
             _events.Insert(0,alert);
             for(int index=5;index<_events.Count;index++) {
                 if(_events[index].Id==_playingEventId)StopAudio();
@@ -284,28 +236,14 @@ namespace EchoGuardDesktop
                 try { PlayPcm(loud,true,0f,alert); }
                 finally { Array.Clear(loud,0,loud.Length); }
             }
-            return true;
-        }
-        readonly ReplayRequests _pendingReplay = new ReplayRequests();
-        void CancelInstantWake() {
-            if (_playbackId.Length == 0) {
-                _audioTimeout.Stop();
-                _ducker.Restore();
-                _duckStatus="";
-            }
-            PostJson(new{type="CANCEL_WAKE"});
         }
         void TriggerInstantWake(PinyinFuzzyMatcher.MatchResult match) {
             if(!_uiReady || match==null) return;
-            _pendingReplay.Cancel();
-            if (_playbackId.Length == 0) {
-                _ducker.Duck(.2f);
-                _audioTimeout.Stop();
-                _audioTimeout.Interval=1600;
-                _audioTimeout.Start();
-            }
-            PostJson(new{type="WAKE_CHIME",id=Guid.NewGuid().ToString("N"),serverMonoMs=MonotonicMs(),
-                keyword=match.Task.Keyword,transcript=match.MatchedSnippet??""});
+            _ducker.Duck(.2f);
+            _audioTimeout.Stop();
+            _audioTimeout.Interval=1600;
+            _audioTimeout.Start();
+            PostJson(new{type="WAKE_CHIME",keyword=match.Task.Keyword,transcript=match.MatchedSnippet??""});
         }
         static short[] ApplyPlaybackAgc(short[] pcm) {
             if(pcm==null || pcm.Length==0) return new short[0];
@@ -329,13 +267,12 @@ namespace EchoGuardDesktop
         void ReplayLast5Seconds() {
             var clip=_audioBuffer.ReadLastMillis(5000); if(clip.Length==0){ShowError("还没有可重听的声音，请先开启监听");return;}
             long playSession = Interlocked.Read(ref _session);
-            var ticket = _pendingReplay.Begin();
             ThreadPool.QueueUserWorkItem(delegate {
                 short[] enhanced=null;
                 try {
                     float ignored; enhanced=SpectralVoiceEnhancer.Enhance(clip,out ignored);
                     Ui(delegate {
-                        if(!_closing && playSession==Interlocked.Read(ref _session) && _pendingReplay.Take(ticket)) {
+                        if(!_closing && playSession==Interlocked.Read(ref _session)) {
                             try { _playingEventId=""; PlayPcm(enhanced,true,0); } finally { Array.Clear(enhanced,0,enhanced.Length); }
                         } else {
                             Array.Clear(enhanced,0,enhanced.Length);
@@ -356,14 +293,9 @@ namespace EchoGuardDesktop
             Interlocked.Increment(ref _demoGeneration);
             Interlocked.Increment(ref _noiseReviewGeneration);Interlocked.Exchange(ref _lastNoiseReviewMs,0);
             _reviewQueue.ClearWaiting();
-            lock (_tasks) lock (_audioBuffer) {
-                Interlocked.Increment(ref _session);
-                _audioBuffer.Clear();
-                _speechWindow = new SpeechWindow(_tasks, NowMs(), 0);
-                _livePartial = "";
-            }
-            _tracker.Reset(); _subtitles.Clear();
-            foreach(var alert in _events)Erase(alert); _events.Clear(); StopAudio(); PushFullState(false); PushTelemetry();
+            lock(_audioBuffer){Interlocked.Increment(ref _session); _audioBuffer.Clear();}
+            _tracker.Reset(); _subtitles.Clear(); _livePartial="";
+            foreach(var alert in _events)Erase(alert); _events.Clear(); StopAudio(); PushFullState(false);
         }
         void PlayPcm(short[] pcm,bool duck,float pan,AlertEvent clip=null) {
             if(!_uiReady || pcm.Length==0)return;
@@ -381,8 +313,8 @@ namespace EchoGuardDesktop
                 expiresMonoMs=clip==null?(long?)null:clip.CreatedMonoMs+AlertEvent.AudioLifetimeMs});
             PushFullState(false);
         }
-        void FinishAudio(string error) { _duckStatus=""; _audioTimeout.Stop(); _ducker.Restore(); _playbackId=""; _playingEventId=""; if(error.Length>0)ShowError("播放失败："+error); }
-        void StopAudio() { _pendingReplay.Cancel(); _duckStatus=""; _audioTimeout.Stop(); _ducker.Restore(); _playbackId=""; _playingEventId=""; PostJson(new{type="STOP_AUDIO"}); }
+        void FinishAudio(string error) { _audioTimeout.Stop(); _ducker.Restore(); _playbackId=""; _playingEventId=""; if(error.Length>0)ShowError("播放失败："+error); }
+        void StopAudio() { _audioTimeout.Stop(); _ducker.Restore(); _playbackId=""; _playingEventId=""; PostJson(new{type="STOP_AUDIO"}); }
         void ManualSound(string direction) {
             var pcm=new short[10400];
             for(int i=0;i<pcm.Length;i++)pcm[i]=(short)(Math.Sin(2*Math.PI*880*i/16000.0)*Math.Sin(Math.PI*i/pcm.Length)*12000);

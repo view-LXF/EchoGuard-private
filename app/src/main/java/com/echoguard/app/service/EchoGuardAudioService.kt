@@ -68,7 +68,7 @@ class EchoGuardAudioService : Service() {
             START_STICKY else START_NOT_STICKY
         val running = captureJob?.isActive == true
         if (intent?.action == ACTION_STOP) {
-            if (activeStopUri != null && !matchesStopAction(activeStopUri, intent.dataString)) return restart
+            if (running && !matchesStopAction(activeStopUri, intent.dataString)) return restart
             stopMonitoringInternal()
             stopSelfResult(startId)
             return START_NOT_STICKY
@@ -212,9 +212,7 @@ class EchoGuardAudioService : Service() {
                             val generation = repo.inputGeneration()
                             val count = recorder.read(buffer, 0, buffer.size)
                             ensureActive()
-                            // An old recorder can fail or return buffered audio while the route changes.
-                            emptyReads = checkedRouteRead(count, emptyReads, requestHeadset,
-                                repo.uiState.value.isScoFallbackActive) ?: break
+                            emptyReads = checkedEmptyReads(count, emptyReads)
                             if (emptyReads > 0) {
                                 delay(50)
                                 continue
@@ -387,10 +385,6 @@ internal fun EchoGuardRepository.UiState.monitoringSummary(nowMs: Long = System.
         else -> "关注：${active.joinToString("、") { it.keyword }} · 15秒内存循环"
     }
 }
-
-/** Null means release the old recorder and open the newly selected route. */
-internal fun checkedRouteRead(count: Int, previous: Int, requestedHeadset: Boolean, currentHeadset: Boolean): Int? =
-    if (requestedHeadset == currentHeadset) checkedEmptyReads(count, previous) else null
 
 /** A blocking read can briefly yield no samples. Silence still has a positive sample count. */
 internal fun checkedEmptyReads(count: Int, previous: Int): Int {

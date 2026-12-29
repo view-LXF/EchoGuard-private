@@ -55,12 +55,7 @@ namespace EchoGuardDesktop
         readonly float _dpiScale;
         bool _htmlNavigationStarted;
         readonly object _demoLock = new object();
-        volatile SpeechWindow _speechWindow;
-        sealed class CaptureFrame {
-            public short[] Samples;
-            public long End, Session, ReviewGeneration;
-            public SpeechWindow Window;
-        }
+        sealed class CaptureFrame { public short[] Samples; public long End, Session; }
 
         public MainForm(string capturePath, bool autoUiCheck = false)
         {
@@ -73,7 +68,6 @@ namespace EchoGuardDesktop
             MinimumSize=new Size(Math.Min((int)(780*_dpiScale),area.Width-40),Math.Min((int)(600*_dpiScale),area.Height-40));
             StartPosition=FormStartPosition.CenterScreen;
             LoadSettings();
-            _speechWindow = new SpeechWindow(_tasks, NowMs(), 0);
             BackColor=_darkTheme?Color.FromArgb(7,12,20):Color.FromArgb(241,245,249);
             try { Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch {}
             InitTrayIcon();

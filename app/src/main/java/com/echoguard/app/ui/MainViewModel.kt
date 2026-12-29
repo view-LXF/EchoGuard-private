@@ -52,7 +52,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearRingBuffer() = repo.clearAudioRingBuffer()
 
-    fun dismissCapsule(eventId: String) = repo.dismissActiveCapsule(eventId)
+    fun dismissCapsule() = repo.dismissActiveCapsule()
 
     fun submitFeedback(eventId: String, accurate: Boolean) =
         repo.submitEventFeedback(eventId, accurate)
@@ -67,10 +67,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleTask(taskId: String) = repo.toggleTaskActive(taskId)
 
-    fun removeTasks(requested: List<WatchTask>) = repo.removeSelectedTasks(requested)
+    fun removeTasks(ids: Set<String>) = repo.removeWatchTasks(ids)
 
-    fun updateTask(source: WatchTask, keyword: String, category: TaskCategory, ttlMinutes: Int?, keepDeadline: Boolean) =
-        repo.updateWatchTask(source.id, keyword, category, ttlMinutes, keepDeadline, source)
+    fun updateTask(taskId: String, keyword: String, category: TaskCategory, ttlMinutes: Int?) =
+        repo.updateWatchTask(taskId, keyword, category, ttlMinutes)
 
     fun restoreTasks(tasks: List<WatchTask>) = repo.restoreWatchTasks(tasks)
 

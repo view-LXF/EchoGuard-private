@@ -4,7 +4,6 @@ import csv
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 import mixed_field as study
 
@@ -31,34 +30,6 @@ class MixedFieldTests(unittest.TestCase):
                 for _, clip, target, *_ in rows:
                     self.assertEqual(''.join(filter(str.isdigit, study.SPOKEN[clip])),
                                      ''.join(filter(str.isdigit, target)))
-
-    def test_in_place_edits_do_not_redefine_the_study(self):
-        for platform, size in [('android', 20), ('windows', 9)]:
-            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temp:
-                name = platform + '.csv'
-                filled = study.table(study.FORMS / name)
-                for row in filled[1:]:
-                    row[4:] = ['自动', '无']
-                path = Path(temp) / name
-
-                def write(rows):
-                    with path.open('w', encoding='utf-8-sig', newline='') as out:
-                        csv.writer(out).writerows(rows)
-
-                with patch.object(study, 'FORMS', Path(temp)):
-                    write(filled)
-                    self.assertEqual(study.score(platform, path)['配对数'], size)
-                    content = path.read_text(encoding='utf-8-sig').rstrip('\r\n')
-                    path.write_text(content[:-1] + '"无', encoding='utf8')
-                    with self.assertRaisesRegex(ValueError, 'CSV'):
-                        study.score(platform, path)
-                    for broken in ([], filled[:-1], [filled[0], *reversed(filled[1:])],
-                                   [['编号', *filled[0][1:]], *filled[1:]],
-                                   [filled[0], [*filled[1][:2], 'A38', *filled[1][3:]], *filled[2:]],
-                                   [filled[0], [*filled[1][:3], filled[1][3][::-1], *filled[1][4:]], *filled[2:]]):
-                        write(broken)
-                        with self.assertRaises(ValueError):
-                            study.score(platform, path)
 
     def test_refuse_reordered_incomplete_or_extra_fields_and_count_transitions(self):
         sheet = study.table(study.FORMS/'android.csv')

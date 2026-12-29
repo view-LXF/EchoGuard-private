@@ -23,11 +23,6 @@ namespace EchoGuardDesktop
         }
         sealed class Previous { public long Sample; public int Rank; }
         readonly Dictionary<string,Pending> _pending = new Dictionary<string,Pending>();
-        bool CoolingDown(string id, long sample, MatchLevel level)
-        {
-            Previous old;
-            return _previous.TryGetValue(id, out old) && sample - old.Sample < 96000 && Rank(level) <= old.Rank;
-        }
         readonly Dictionary<string,Previous> _previous = new Dictionary<string,Previous>();
         readonly HashSet<string> _utteranceNotifiedTasks = new HashSet<string>(StringComparer.Ordinal);
         readonly HashSet<string> _competingIds = new HashSet<string>(StringComparer.Ordinal);
@@ -123,7 +118,8 @@ namespace EchoGuardDesktop
                     if (Rank(match.Level) >= Rank(item.Match.Level)) item.Match = match;
                     return;
                 }
-                if (CoolingDown(match.Task.Id, end, match.Level)) return;
+                Previous old;
+                if (_previous.TryGetValue(match.Task.Id, out old) && end - old.Sample < 96000 && Rank(match.Level) <= old.Rank) return;
                 long rawStart = Math.Max(0, end - 42400);
                 long adaptedStart = (_utteranceStart >= 0 && end - _lastVoice <= 24000) ? Math.Max(rawStart, _utteranceStart) : rawStart;
                 _pending[match.Task.Id] = new Pending { Match = match, Trigger = end, Start = adaptedStart,
@@ -172,14 +168,10 @@ namespace EchoGuardDesktop
                     bool limit = end - pair.Value.Trigger >= 41600, quiet = end - _lastVoice >= 8800;
                     if (!final && !limit && !quiet) continue;
                     var pending = pair.Value;
-                    // Check the original trigger, even when a late final just supplied a boundary.
-                    if (end - pending.Trigger >= CircularAudioBuffer.CapacitySamples ||
-                        CoolingDown(pair.Key, pending.Trigger, pending.Match.Level)) {
-                        _pending.Remove(pair.Key);
-                        continue;
-                    }
                     if (!final && _strictQueue && pending.Match.Task.Category == TaskCategory.QUEUE_NUMBER &&
                         QueueNumberMatcher.CanHandle(pending.Match.Task) && !IsRightBoundaryLocked(pending)) {
+                        // 等待句尾确认。识别器未返回终句时，过了环形缓存时限就丢弃该候选。
+                        if (end - pending.Trigger >= CircularAudioBuffer.CapacitySamples) _pending.Remove(pair.Key);
                         continue;
                     }
                     result.Add(new Completed { Match = pair.Value.Match, StartSample = pair.Value.Start,
@@ -229,13 +221,6 @@ namespace EchoGuardDesktop
                 return true;
             }
         }
-        internal void ResetUtterance()
-        {
-            lock (this) {
-                _pending.Clear(); _active.Clear(); _competingIds.Clear();
-                _lastVoice = 0; _utteranceStart = -1; _utteranceNotifiedTasks.Clear();
-            }
-        }
-        public void Reset() { lock (this) { _previous.Clear(); ResetUtterance(); } }
+        public void Reset() { lock (this) { _pending.Clear(); _previous.Clear(); _active.Clear(); _competingIds.Clear(); _lastVoice = 0; _utteranceStart = -1; _utteranceNotifiedTasks.Clear(); } }
     }
 }

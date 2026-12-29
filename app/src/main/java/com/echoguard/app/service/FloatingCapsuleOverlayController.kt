@@ -21,11 +21,6 @@ import com.echoguard.app.core.domain.AlertEvent
 import com.echoguard.app.core.domain.MatchLevel
 import kotlin.math.abs
 
-// A can still be visible when show(B) and dismiss(B) are queued together.
-// A delayed dismissal of A must leave an already displayed B alone.
-internal fun shouldCloseOverlay(shown: String?, requested: String?, dismissed: String?): Boolean =
-    dismissed == null || shown == dismissed || shown != requested
-
 /**
  * 跨应用系统级全局悬浮「流体胶囊」（WindowManager TYPE_APPLICATION_OVERLAY）。
  *
@@ -58,12 +53,10 @@ class FloatingCapsuleOverlayController(context: Context) {
     ): Boolean {
         if (!canDrawOverlay()) return false
 
-        val deadline = android.os.SystemClock.elapsedRealtime() + 8_500L
         requestedId = event.id
         mainHandler.post {
             if (requestedId != event.id) return@post
             dismissInternal()
-            if (android.os.SystemClock.elapsedRealtime() >= deadline) return@post
             val accentHex = when (event.level) {
                 MatchLevel.HIGH_CONFIDENCE -> 0xFF0D9488.toInt()
                 MatchLevel.FUZZY_SUSPECT -> 0xFFD97706.toInt()
@@ -90,8 +83,7 @@ class FloatingCapsuleOverlayController(context: Context) {
                 currentView = root
                 currentParams = params
                 mainHandler.removeCallbacks(autoDismissRunnable)
-                val left = deadline - android.os.SystemClock.elapsedRealtime()
-                if (left > 0) mainHandler.postDelayed(autoDismissRunnable, left) else dismissInternal()
+                mainHandler.postDelayed(autoDismissRunnable, 8_500L)
             }
         }
         return true
@@ -102,7 +94,7 @@ class FloatingCapsuleOverlayController(context: Context) {
     fun dismiss(eventId: String? = null) {
         if (eventId == null || requestedId == eventId) requestedId = null
         mainHandler.post {
-            if (shouldCloseOverlay(shownId, requestedId, eventId)) dismissInternal()
+            if (eventId == null || shownId == eventId) dismissInternal()
         }
     }
 
@@ -227,6 +219,8 @@ class FloatingCapsuleOverlayController(context: Context) {
                     initialY = params.y
                     touchX = motion.rawX
                     touchY = motion.rawY
+                    mainHandler.removeCallbacks(autoDismissRunnable)
+                    mainHandler.postDelayed(autoDismissRunnable, 10_000L)
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (motion.rawX - touchX).toInt()

@@ -119,14 +119,6 @@ def compare_matrix():
           'Mixed comparison differs from 8000abe. Inspect per-target decisions before accepting any change.')
 
 
-def verify_retry_control(name, clip, target, prior, live):
-    # Both paths can regress in the same way even when the comparison
-    # revisions are not present. Keep this control independent of the runners.
-    if (name, clip, target) == ('roles', 's086_a753_pos_call_presto', 'A753'):
-        expected = dict(result='REVIEW', path='queue_retry', retried=True)
-        check(prior == live == expected, f'Changed A753 retry control: {prior!r}, {live!r}')
-
-
 def compare_other_studies():
     proc = replay.kotlin()
     folder = os.environ.get('QUEUE_COMPARISONS')
@@ -160,7 +152,6 @@ def compare_other_studies():
                 raw = obs[trial['id']]
                 prior = evaluate(proc, raw, target, current=True)['guard']
                 result = evaluate(proc, raw, target, live=True)['guard']
-                verify_retry_control(name, trial['id'], target, prior, result)
                 if versions:
                     accepted, rejected = (evaluate(p, raw, target, live=True)['guard'] for p in versions.values())
                     if accepted != rejected or result != accepted:

@@ -12,7 +12,7 @@ object QueueGuard {
     private val separators = Regex("[，。！？、,.!?：:；;\\s]")
     private const val NUM = "0-9零〇幺一二两三四五六七八九十百千万"
     private const val IDENTIFIER = "([^号请，。！？,.!?$NUM]{0,3})([$NUM]+)"
-    private val firstCall = Regex("(?:请|轮到|(?:现在)?叫到[，,、：:]*|叫号|排号|取餐号|^)$IDENTIFIER(?:号|好(?:顾客|请|到|取))")
+    private val firstCall = Regex("(?:请|轮到|叫号|排号|取餐号|^)$IDENTIFIER(?:号|好(?:顾客|请|到|取))")
     // A weak lead such as “现在” needs an explicit customer role. Use it only to veto a conflicting reading.
     private val nextCustomer = Regex("(?:下一位|下一个|现在)[，,：:]?${IDENTIFIER}号(?:顾客|旅客|取餐|取药|取件|就诊)")
     private val callToken = Regex("号|好(?:顾客|请到|取餐)|顾客|取餐|取件|拿餐|就诊")
@@ -30,21 +30,10 @@ object QueueGuard {
         }
 
     /** Block an unambiguous call, including a bare number when a prefix was expected. */
-    fun conflict(text: String, task: WatchTask): Boolean = conflict(text, task, Evidence.PRIMARY)
-
-    private enum class Evidence { PRIMARY, SECONDARY, PAIRED_REVIEW }
-
-    /** A secondary transcript can veto a different explicit customer, never resolve an ordinal. */
-    internal fun conflictingCustomer(text: String, task: WatchTask, paired: Boolean = false): Boolean =
-        conflict(text, task, if (paired) Evidence.PAIRED_REVIEW else Evidence.SECONDARY)
-
-    private fun conflict(text: String, task: WatchTask, evidence: Evidence): Boolean {
-        val secondary = evidence != Evidence.PRIMARY
+    fun conflict(text: String, task: WatchTask): Boolean {
         val code = key(task) ?: return false
         // Substituted homophones may support a review, but cannot establish a competing call.
-        if (text.isBlank()) return false
-        val normalized = if (secondary) java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFKC)
-            .filterNot(Char::isWhitespace) else text.replace(spaces, "")
+        val normalized = text.replace(spaces, "")
         if (full(normalized, task, code, true)) return false
         if (QueueNumberMatcher.extract(normalized).any {
                 it.hasPlaceSuffix && it.prefix + it.digits + it.suffix == code
@@ -54,15 +43,6 @@ object QueueGuard {
             val prefix = hit.groupValues[1]
             val number = hit.groupValues[2]
             val parsed = QueueNumberMatcher.parseChineseNumber(number) ?: return@any false
-            if (secondary) {
-                if (prefix == "第" || prefix == "地" || prefix == "的" || parsed.length !in 2..5) return@any false
-                // An omitted letter is inconclusive when both fixed readings agree.
-                // This can retain a manual review only. The primary veto still runs.
-                if (evidence == Evidence.PAIRED_REVIEW && prefix.isEmpty() &&
-                    code.first().isLetter() && parsed == code.drop(1)) return@any false
-                val tail = normalized.substring(hit.groups[2]!!.range.last + 1)
-                if (!QueueNumberMatcher.isCustomerTail(tail)) return@any false
-            }
             val token = QueueNumberMatcher.extract("请$prefix$number" + "号顾客").singleOrNull() ?: return@any false
             if (prefix == "第" && code.first().isLetter()) return@any true
             val known = prefix.isEmpty() || QueueNumberMatcher.isExactPrefix(prefix, token.prefix) ||
@@ -73,10 +53,10 @@ object QueueGuard {
 
     // “A38号” can still become “A38号窗口”. Wait for the role or for a final hypothesis.
     fun canWakeEarly(match: MatchEvaluation): Boolean {
-        val code = QueueNumberMatcher.ticketCode(match.task) ?: return true
+        val code = key(match.task) ?: return true
         return QueueNumberMatcher.extract(match.matchedSnippet).any {
             !it.withdrawn && it.prefix + it.digits + it.suffix == code && it.hasCallAction &&
-                (code.any(Char::isLetter) || it.numericLead == QueueNumberMatcher.NumericLead.DIRECT) &&
+                (code.first().isLetter() || it.numericLead == QueueNumberMatcher.NumericLead.DIRECT) &&
                 !it.hasPlaceSuffix && !it.isContextualNonIdentifier(match.task)
         }
     }
